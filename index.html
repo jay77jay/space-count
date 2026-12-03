@@ -1,0 +1,949 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#1c2630">
+<title>實際佔倉盤點</title>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.0/firebase-firestore-compat.js"></script>
+<script src="https://cdn.sheetjs.com/xlsx-0.20.3/package/dist/xlsx.full.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<style>
+:root{--ink:#1c2630;--steel:#3b5670;--line:#c8d1d9;--paper:#f3f5f7;--card:#fff;--tape:#f2c230;--tape-ink:#231c00;
+  --ok:#2f7d4f;--ok-bg:#dff2e6;--info:#1f5f99;--info-bg:#e3eefa;--warn:#9a6a00;--warn-bg:#fff3cd;--bad:#b0421c;--bad-bg:#fbeee8;--mute:#5b6b79}
+*{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+html,body{margin:0}
+[hidden]{display:none!important}
+body{background:var(--paper);color:var(--ink);font:16px/1.5 "Noto Sans TC","Microsoft JhengHei","PingFang TC",sans-serif;padding-bottom:calc(70px + env(safe-area-inset-bottom))}
+button,input,select,textarea{font:inherit;color:inherit}
+header{position:sticky;top:0;z-index:20;background:var(--ink);color:#fff;display:flex;align-items:center;gap:8px;padding:8px 12px;border-bottom:4px solid var(--tape)}
+header h1{margin:0;font-size:17px;font-weight:900;flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+header select{background:#2c3a47;border:1px solid #5f7488;color:#fff;border-radius:8px;padding:4px 6px;font-size:14px}
+header button{background:transparent;border:1px solid #5f7488;color:#fff;border-radius:8px;padding:4px 9px;font-size:13px;cursor:pointer}
+#ver{font-size:11px;opacity:.6}
+#netbar{position:sticky;top:48px;z-index:19;font-size:14px;padding:6px 12px;text-align:center}
+#netbar.off{background:var(--bad);color:#fff}
+#netbar.pend{background:var(--warn-bg);color:var(--warn)}
+main{max-width:760px;margin:0 auto;padding:12px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;margin-bottom:10px}
+.btn{display:block;width:100%;border:0;border-radius:12px;padding:14px;font-weight:700;font-size:17px;cursor:pointer;background:var(--tape);color:var(--tape-ink);text-align:center}
+.btn.sec{background:var(--steel);color:#fff}
+.btn.ok{background:var(--ok);color:#fff}
+.btn.ghost{background:#fff;border:1px solid var(--line);color:var(--ink)}
+.btn.danger{background:var(--bad);color:#fff}
+.btn.small{display:inline-block;width:auto;padding:7px 12px;font-size:14px;border-radius:9px}
+.btn:disabled{opacity:.45;cursor:not-allowed}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.grow{flex:1;min-width:0}
+.mute{color:var(--mute);font-size:13px}
+.title{font-size:19px;font-weight:900;margin:0 0 4px}
+.chip{display:inline-block;font-size:12px;font-weight:700;border-radius:999px;padding:2px 9px;white-space:nowrap}
+.c-none{background:#e8ecef;color:var(--mute)}.c-counting{background:var(--info-bg);color:var(--info)}.c-done{background:var(--ok-bg);color:var(--ok)}
+.c-confirmed{background:var(--ok);color:#fff}.c-mac{background:var(--warn-bg);color:var(--warn);border:1px solid #e6c766}.c-locked{background:var(--ink);color:#fff}.c-bad{background:var(--bad-bg);color:var(--bad)}
+.prog{height:10px;background:#e1e6ea;border-radius:99px;overflow:hidden;margin:6px 0}
+.prog>div{height:100%;background:var(--ok)}
+.vlist button{display:flex;width:100%;align-items:center;gap:10px;background:#fff;border:1px solid var(--line);border-radius:12px;padding:12px;margin-bottom:8px;text-align:left;cursor:pointer}
+.vlist .no{font-size:13px;color:var(--mute);min-width:26px;text-align:right}
+.vlist .nm{flex:1;font-weight:700;min-width:0}
+.vlist .sub{font-size:12px;color:var(--mute);font-weight:400}
+.cell{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #e6eaee}
+.cell:last-child{border-bottom:0}
+.cell .lbl{flex:1;min-width:0}
+.cell .lbl b{display:block;font-size:17px}
+.num{min-width:64px;height:52px;border-radius:12px;border:2px solid var(--steel);background:#fff;font-size:24px;font-weight:900;cursor:pointer;padding:0 8px}
+.num.blank{border-style:dashed;color:#aab4bd;font-size:16px;font-weight:400}
+.pm{width:52px;height:52px;border-radius:12px;border:0;background:var(--steel);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
+.pm.half{background:#6b8399;font-size:17px}
+.pm:disabled,.num:disabled{opacity:.4}
+.last{color:#8795a1;font-size:13px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:7px 6px;border-bottom:1px solid #e6eaee;text-align:left;font-size:14px;vertical-align:middle}
+th{font-size:12px;color:var(--mute);font-weight:700}
+td.n,th.n{text-align:right}
+.ed{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;min-width:48px;font-weight:700;cursor:pointer;font-size:15px}
+.ed.fix{border-color:var(--info);color:var(--info);background:var(--info-bg)}
+.ed.adj{border-color:var(--warn);background:var(--warn-bg);color:var(--warn)}
+.diff{background:#ffe1d6!important}
+.badge{display:inline-block;font-size:11px;border-radius:5px;padding:0 5px;margin-left:3px;font-weight:700}
+.b-fix{background:var(--info-bg);color:var(--info)}.b-adj{background:var(--warn-bg);color:var(--warn)}.b-stale{background:#ffd8c2;color:var(--bad)}
+.macbox{background:var(--warn-bg);border:1px solid #e6c766;border-radius:10px;padding:10px;margin:8px 0;font-size:14px}
+.alert{border-radius:12px;padding:12px;margin-bottom:10px;font-size:15px}
+.a-warn{background:var(--warn-bg);color:#6b4a00;border:1px solid #e6c766}
+.a-bad{background:var(--bad-bg);color:var(--bad);border:1px solid #f0c4b3}
+.a-info{background:var(--info-bg);color:var(--info);border:1px solid #bcd4ee}
+nav.bottom{position:fixed;left:0;right:0;bottom:0;z-index:15;background:#fff;border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom))}
+nav.bottom button{flex:1;background:none;border:0;padding:6px 2px;font-size:12px;color:var(--mute);cursor:pointer}
+nav.bottom button b{display:block;font-size:19px;line-height:1.1}
+nav.bottom button.on{color:var(--ink);font-weight:700}
+#sheet{position:fixed;inset:0;z-index:50;background:rgba(0,0,0,.45);display:flex;align-items:flex-end;justify-content:center}
+#sheet .box{background:#fff;width:100%;max-width:520px;border-radius:16px 16px 0 0;padding:16px 16px calc(16px + env(safe-area-inset-bottom))}
+#sheet input,#sheet textarea{width:100%;font-size:28px;font-weight:900;padding:10px;border:2px solid var(--steel);border-radius:12px;margin:10px 0;text-align:center}
+#sheet textarea{font-size:16px;font-weight:400;text-align:left;min-height:90px}
+#sheet .msg{white-space:pre-wrap;font-size:16px;margin:6px 0 12px}
+#toast{position:fixed;left:50%;bottom:calc(84px + env(safe-area-inset-bottom));transform:translateX(-50%);z-index:60;background:var(--ink);color:#fff;padding:10px 16px;border-radius:10px;font-size:15px;max-width:92vw;text-align:center}
+.set input[type=text],.set input[type=number],.set select{border:1px solid var(--line);border-radius:7px;padding:5px 6px;width:100%;background:#fff}
+.set td{font-size:13px}
+details summary{cursor:pointer;color:var(--info);font-size:13px}
+.copyable{cursor:pointer}
+.copyable:active{background:var(--info-bg)}
+.loglist div{padding:6px 0;border-bottom:1px solid #eef1f3;font-size:14px}
+</style>
+</head>
+<body>
+<header>
+  <h1>實際佔倉盤點 <span id="ver"></span></h1>
+  <select id="whSel" hidden></select>
+  <button id="btnOut" hidden>登出</button>
+</header>
+<div id="netbar" hidden></div>
+<main id="app"><div class="card">載入中…</div></main>
+<nav class="bottom" id="nav" hidden></nav>
+<div id="sheet" hidden></div>
+<div id="toast" hidden></div>
+
+<script>
+'use strict';
+const VERSION = '2026-12-03-2';
+const DEMO = new URLSearchParams(location.search).has('demo');
+const $ = s => document.querySelector(s);
+$('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
+
+/* ================= 小工具 ================= */
+const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+// 台灣日期（禁止用 toISOString 取日期）
+const getTodayTW = () => new Intl.DateTimeFormat('sv-SE', {timeZone: 'Asia/Taipei'}).format(new Date());
+const fmtTime = ms => {
+  if(!ms) return '';
+  const p = new Intl.DateTimeFormat('en-US', {timeZone: 'Asia/Taipei', month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hourCycle: 'h23'}).formatToParts(new Date(ms));
+  const g = t => (p.find(x => x.type === t) || {}).value;
+  return `${g('month')}/${g('day')} ${g('hour')}:${g('minute')}`;
+};
+const r3 = x => Math.round(x * 1000) / 1000;
+const fmtN = x => (x === null || x === undefined || x === '') ? '' : String(r3(+x));
+const isNum = x => x !== null && x !== undefined && x !== '' && !isNaN(+x);
+function toast(msg, ms = 2600){ const t = $('#toast'); t.textContent = msg; t.hidden = false; clearTimeout(toast.h); toast.h = setTimeout(() => t.hidden = true, ms); }
+function buzz(){ try{ navigator.vibrate && navigator.vibrate(25); }catch(e){} }
+const clone = x => x === undefined ? undefined : JSON.parse(JSON.stringify(x));
+const DEL = {__op: 'del'};
+const UNION = (...v) => ({__op: 'union', v});
+
+/* ================= 預設設定與紙本種子 ================= */
+const DEFAULTS = {
+  types: {
+    pallet_goods: {name: '棧板（商品）', unit: 1, group: 'goods', enabled: true, order: 1},
+    pallet_pack:  {name: '棧板（包材）', unit: 1, group: 'pack', enabled: true, order: 2},
+    shelf_l:      {name: '層架 大', unit: 1, group: 'goods', enabled: true, order: 3},
+    shelf_s:      {name: '層架 小', unit: 0, group: 'goods', enabled: false, order: 4},
+    rack_l:       {name: '白色貨架 大', unit: 1, group: 'goods', enabled: true, order: 5},
+    rack_s:       {name: '白色貨架 小', unit: 0.25, group: 'goods', enabled: true, order: 6},
+  },
+  groups: {goods: {name: '商品倉儲', order: 1}, pack: {name: '包材倉儲', order: 2}},
+  diffThreshold: 1,
+  conflictMinutes: 10,
+  vendors: {},
+};
+// 紙本名單不寫在程式裡（公開 repo 不放客戶名稱），由管理員在設定頁貼上：每行「編號 名稱」
+const parseSeed = text => String(text || '').split(/\r?\n/).map(l => l.trim().match(/^(\d+)\s*[.、．:：\s]\s*(.+)$/)).filter(Boolean).map(m => [+m[1], m[2].trim()]);
+const DEMO_NAMES = ['甲廠商','乙商行','丙國際','丁實業','戊生活','己科技','庚食品','辛貿易'];
+const TEST_WH = 'test';
+
+/* ================= 資料層：Firestore 或 ?demo=1 假資料 ================= */
+const api = DEMO ? demoApi() : fireApi();
+
+function fireApi(){
+  firebase.initializeApp({
+    apiKey: "AIzaSyBmb_51Pq-QatHwKkcrNlKw0B6e8YmKAsw",
+    authDomain: "ezfun-warehouse-billing.firebaseapp.com",
+    projectId: "ezfun-warehouse-billing",
+    storageBucket: "ezfun-warehouse-billing.firebasestorage.app",
+    messagingSenderId: "175590672953",
+    appId: "1:175590672953:web:6304ddce7b45b191529be8"
+  });
+  const auth = firebase.auth(), db = firebase.firestore(), FV = firebase.firestore.FieldValue;
+  // 離線存檔：斷線時寫入先存手機，連線後自動送出
+  db.enablePersistence({synchronizeTabs: true}).catch(e => { S.persistFail = e.code || e.message; render(); });
+  const conv = patch => { const o = {}; for(const [k, v] of Object.entries(patch)) o[k] = v && v.__op === 'del' ? FV.delete() : v && v.__op === 'union' ? FV.arrayUnion(...v.v) : v; return o; };
+  const SET = db.collection('space_count_settings').doc('global'), C = id => db.collection('space_counts').doc(id);
+  return {
+    onAuth(cb){ auth.onAuthStateChanged(cb); auth.getRedirectResult().catch(e => toast('登入失敗：' + (e.code || e.message), 5000)); },
+    async login(){
+      const p = new firebase.auth.GoogleAuthProvider();
+      try{ await auth.signInWithPopup(p); }
+      catch(e){
+        if(e.code === 'auth/popup-blocked') throw new Error('彈出視窗被擋住了：iPhone 請到「設定 → Safari」關閉「阻擋彈出式視窗」，再按一次登入');
+        if(e.code === 'auth/popup-closed-by-user' || e.code === 'auth/cancelled-popup-request') return;
+        if(e.code === 'auth/operation-not-supported-in-this-environment') return auth.signInWithRedirect(p);
+        throw new Error('登入失敗：' + (e.code || e.message));
+      }
+    },
+    logout(){ return auth.signOut(); },
+    async profile(user){
+      const email = (user.email || '').toLowerCase();
+      let u, g;
+      try{ [u, g] = await Promise.all([db.collection('hub_settings').doc('users').get(), db.collection('hub_settings').doc('global').get()]); }
+      catch(e){ if(e.code === 'permission-denied') return {ok: false, email}; throw e; }
+      const users = u.exists ? u.data() : {};
+      const rec = users[email] || (Object.entries(users).find(([k]) => k.toLowerCase() === email) || [])[1];
+      // Hub 超級管理員在 hub_settings/global.admins（欄位名不是 superAdmins）
+      const admins = (((g.exists && g.data()) || {}).admins || []).map(x => String(x).toLowerCase());
+      const admin = admins.includes(email);
+      return {ok: !!rec || admin, admin, email, name: (rec && rec.name) || user.displayName || email};
+    },
+    async customers(){ const qs = await db.collection('customers').get(); return qs.docs.map(d => ({id: d.id, name: d.data().name || d.id, wh: d.data().wh})); },
+    async warehouses(){ const qs = await db.collection('warehouses').get(); return qs.docs.map(d => ({id: d.id, name: d.data().name || d.id, order: d.data().order ?? 999})); },
+    async processes(cid){ const qs = await db.collection('customers').doc(cid).collection('processes').get(); return qs.docs.map(d => ({id: d.id, name: d.data().name || d.id, category: d.data().category || '', order: d.data().order ?? 999})); },
+    watchSettings(cb, err){ return SET.onSnapshot(d => cb(d.exists ? d.data() : null), err); },
+    setSettings(obj){ return SET.set(obj, {merge: true}); },
+    updSettings(patch){ return SET.update(conv(patch)); },
+    watchCounts(wh, cb, err){ return db.collection('space_counts').where('wh', '==', wh).onSnapshot(qs => cb(qs.docs.map(d => ({id: d.id, ...d.data()}))), err); },
+    async getServer(id){ const d = await C(id).get({source: 'server'}); return d.exists ? {id: d.id, ...d.data()} : null; },
+    async exists(id){ const d = await C(id).get(); return d.exists; },
+    createCount(id, data){ return C(id).set(data); },
+    update(id, patch){ return C(id).update(conv(patch)); },
+  };
+}
+
+function demoApi(){
+  // 只存在記憶體，重新整理就回到初始狀態。?demo=1&as=staff 以同仁身分進入
+  const staff = new URLSearchParams(location.search).get('as') === 'staff';
+  const wh = [{id: 'WXZ', name: '汐止倉', order: 1}, {id: 'WNJ', name: '南京倉', order: 2}];
+  const cust = DEMO_NAMES.map((nm, i) => ({id: 'c' + (i + 3), name: nm + (i % 4 === 1 ? '股份有限公司' : ''), wh: 'WXZ'}));
+  cust.push({id: 'cx1', name: '南京客戶', wh: 'WNJ'});
+  const procs = {c7: [{id: 'p1', name: '倉儲費(商品)', category: '倉儲'}, {id: 'p2', name: '倉儲費(包材)', category: '倉儲'}, {id: 'p3', name: '出貨處理', category: '服務費'}]};
+  const settings = clone(DEFAULTS);
+  cust.slice(0, 6).forEach(c => settings.vendors[c.id] = {enabled: true, order: +c.id.slice(1), wh: 'WXZ', overrides: {}, processMap: {}});
+  settings.vendors.c7.processMap = {goods: 'p1', pack: 'p2'};
+  const t0 = Date.now() - 30 * 864e5;
+  const prev = {id: 'WXZ_2026-11-03', wh: 'WXZ', whName: '汐止倉', startDate: '2026-11-03', status: 'locked', createdAt: t0, createdByName: 'Jay', lockedAt: t0 + 864e5, lockedByName: 'Jay', log: [], vendors: {}};
+  cust.slice(0, 6).forEach((c, i) => prev.vendors[c.id] = {name: c.name, order: +c.id.slice(1), status: 'confirmed',
+    counts: {pallet_goods: {counted: i % 3 + 1, confirmed: i % 3 + 1}, pallet_pack: {counted: i % 2, confirmed: i % 2}, shelf_l: {counted: 1, confirmed: 1}, rack_l: {counted: 0, confirmed: 0}, rack_s: {counted: 2, confirmed: 2}}});
+  prev.settingsSnapshot = {types: clone(DEFAULTS.types), groups: clone(DEFAULTS.groups), vendors: {}, processNames: {}};
+  const counts = {[prev.id]: prev};
+  let set = settings; const sL = new Set(), cL = new Map();
+  const later = f => setTimeout(f, 30);
+  const fireS = () => later(() => sL.forEach(f => f(clone(set))));
+  const fireC = () => later(() => cL.forEach((w, f) => f(Object.values(counts).filter(c => c.wh === w).map(clone))));
+  function applyPatch(obj, patch){
+    for(const [path, val] of Object.entries(patch)){
+      const ks = path.split('.'); let o = obj;
+      for(let i = 0; i < ks.length - 1; i++){ if(typeof o[ks[i]] !== 'object' || o[ks[i]] === null) o[ks[i]] = {}; o = o[ks[i]]; }
+      const k = ks[ks.length - 1];
+      if(val && val.__op === 'del') delete o[k]; else if(val && val.__op === 'union') o[k] = [...(o[k] || []), ...clone(val.v)]; else o[k] = clone(val);
+    }
+  }
+  window.demoCounts = counts;   // 測試時可以從主控台改資料
+  window.demoUpdate = (id, patch) => { applyPatch(counts[id], patch); fireC(); };
+  return {
+    onAuth(cb){ later(() => cb({email: staff ? 'staff@demo' : 'jay@demo', displayName: staff ? '王小明' : 'Jay'})); },
+    async login(){}, async logout(){ location.reload(); },
+    async profile(u){ return {ok: true, admin: !staff, email: u.email, name: u.displayName}; },
+    async customers(){ return clone(cust); }, async warehouses(){ return clone(wh); },
+    async processes(cid){ return clone(procs[cid] || []); },
+    watchSettings(cb){ sL.add(cb); later(() => cb(clone(set))); return () => sL.delete(cb); },
+    async setSettings(obj){ set = merge(set || {}, clone(obj)); fireS(); },
+    async updSettings(patch){ applyPatch(set, patch); fireS(); },
+    watchCounts(w, cb){ cL.set(cb, w); fireC(); return () => cL.delete(cb); },
+    async getServer(id){ return clone(counts[id] || null); },
+    async exists(id){ return !!counts[id]; },
+    async createCount(id, data){ counts[id] = {id, ...clone(data)}; fireC(); },
+    async update(id, patch){ if(!counts[id]) throw new Error('not found'); applyPatch(counts[id], patch); fireC(); },
+  };
+  function merge(a, b){ for(const [k, v] of Object.entries(b)){ if(v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object') merge(a[k], v); else a[k] = v; } return a; }
+}
+
+/* ================= 狀態 ================= */
+const S = {
+  me: null, settings: null, settingsExists: false, customers: [], warehouses: [], wh: null,
+  counts: null, viewId: null, view: 'home', cid: null, unlocked: {}, pending: 0, persistFail: '',
+  dirty: false, procCache: {}, macSeen: new Set(), seedResult: null, macToastDone: false,
+};
+
+/* ================= 計算（純函式，方便單元測試） ================= */
+const Calc = {
+  // 一格的有效值：Jay 有確認值就用確認值，否則用點數
+  eff(cell){ if(!cell) return null; if(isNum(cell.confirmed)) return +cell.confirmed; if(isNum(cell.counted)) return +cell.counted; return null; },
+  types(cfg){ return Object.entries(cfg.types || {}).filter(([, t]) => t.enabled).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99)).map(([k, t]) => ({k, ...t})); },
+  groups(cfg){ return Object.entries(cfg.groups || {}).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99)).map(([k, g]) => ({k, ...g})); },
+  unit(cfg, cid, k){ const o = (((cfg.vendors || {})[cid] || {}).overrides || {})[k]; return isNum(o) ? +o : +((cfg.types[k] || {}).unit || 0); },
+  // 換算值 = Σ(數量 × 單位)
+  calc(cfg, v, cid, g){ let s = 0; for(const t of Calc.types(cfg)) if(t.group === g){ const e = Calc.eff(((v && v.counts) || {})[t.k]); if(e !== null) s += e * Calc.unit(cfg, cid, t.k); } return r3(s); },
+  // 建議值 = 無條件進位
+  suggest(calc){ return Math.ceil(r3(calc) - 1e-9) + 0; },   // + 0 把 -0 變成 0
+  final(cnt, v, cid, g, cfg){
+    const f = ((v && v.final) || {})[g] || {}, calc = Calc.calc(cfg, v, cid, g), sug = Calc.suggest(calc);
+    if(cnt.status === 'locked' && isNum(f.value)) return {calc: isNum(f.calc) ? +f.calc : calc, sug: isNum(f.suggested) ? +f.suggested : sug, value: +f.value, adjusted: !!f.adjusted, note: f.note || '', stale: false};
+    const adjusted = !!f.adjusted && isNum(f.value);
+    return {calc, sug, value: adjusted ? +f.value : sug, adjusted, note: f.note || '', stale: adjusted && isNum(f.suggestedAtSet) && +f.suggestedAtSet !== sug};
+  },
+  validHalf(x){ return isNum(x) && +x >= 0 && Math.abs(+x * 2 - Math.round(+x * 2)) < 1e-9; },
+};
+if(typeof module !== 'undefined') module.exports = {Calc};
+
+/* ================= 衍生資料 ================= */
+const whName = id => id === TEST_WH ? '測試倉' : ((S.warehouses.find(w => w.id === id) || {}).name || id);
+const defaultWh = () => (S.warehouses.find(w => (w.name || '').includes('汐止')) || S.warehouses[0] || {}).id;
+const matchWh = (w, wh) => Array.isArray(w) ? w.includes(wh) : w === wh;
+const custOf = cid => S.customers.find(c => c.id === cid);
+function cfgFor(cnt){
+  const live = S.settings || DEFAULTS, snap = cnt && cnt.settingsSnapshot;
+  if(!snap) return live;
+  const vendors = {...(live.vendors || {})};
+  for(const [cid, v] of Object.entries(snap.vendors || {})) vendors[cid] = {...(vendors[cid] || {}), ...v};
+  return {...live, types: snap.types || live.types, groups: snap.groups || live.groups, vendors};
+}
+// 這個倉在設定裡啟用的廠商（測試倉沿用預設倉的名單）
+function vendorsForWh(wh){
+  const real = wh === TEST_WH ? defaultWh() : wh;
+  return Object.entries((S.settings || {}).vendors || {}).filter(([cid, v]) => v.enabled && matchWh(v.wh || (custOf(cid) || {}).wh, real))
+    .map(([cid, v]) => ({cid, name: (custOf(cid) || {}).name || cid, order: isNum(v.order) ? +v.order : 999})).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
+}
+const active = () => (S.counts || []).find(c => c.status === 'counting');
+const latest = () => (S.counts || []).slice().sort((a, b) => b.startDate.localeCompare(a.startDate) || (b.createdAt || 0) - (a.createdAt || 0))[0] || null;
+// 沒有進行中的盤點時，確認／回填清單／紀錄頁顯示最近一筆（通常是剛鎖定的那筆）
+const viewCount = () => S.viewId ? (S.counts || []).find(c => c.id === S.viewId) : (active() || (['fill', 'confirm', 'log'].includes(S.view) ? latest() : null));
+const vList = cnt => Object.entries(cnt.vendors || {}).filter(([, v]) => !v.removed).map(([cid, v]) => ({cid, ...v}))
+  .sort((a, b) => (a.order ?? 999) - (b.order ?? 999) || String(a.name).localeCompare(String(b.name)));
+function prevLocked(cnt){
+  return (S.counts || []).filter(c => c.status === 'locked' && c.id !== cnt.id && (c.startDate < cnt.startDate || (c.startDate === cnt.startDate && (c.createdAt || 0) < (cnt.createdAt || 0))))
+    .sort((a, b) => b.startDate.localeCompare(a.startDate) || (b.createdAt || 0) - (a.createdAt || 0))[0] || null;
+}
+const stOf = v => v.modifiedAfterConfirm ? 'mac' : (v.status || 'none');
+const ST_TXT = {none: '未點', counting: '點數中', done: '已點完', confirmed: '已確認', mac: '⚠ 確認後被修改'};
+function stChip(v){
+  const st = stOf(v); let extra = '';
+  if(st === 'done' && v.doneByName) extra = ` ${esc(v.doneByName)} ${fmtTime(v.doneAt).split(' ')[1]}`;
+  return `<span class="chip c-${st}">${ST_TXT[st]}${extra}</span>`;
+}
+const canEditCounts = (cnt, v) => cnt.status === 'counting' && !v.removed && (stOf(v) === 'none' || stOf(v) === 'counting' || !!S.unlocked[cnt.id + v.cid]);
+
+/* ================= 寫入（記錄待同步數量） ================= */
+function write(id, patch){
+  S.pending++; showNet();
+  return api.update(id, patch).catch(e => { toast('存檔失敗：' + e.message, 6000); throw e; }).finally(() => { S.pending--; showNet(); });
+}
+const who = () => ({by: S.me.email, byName: S.me.name, at: Date.now()});
+function showNet(){
+  const b = $('#netbar');
+  if(!navigator.onLine){ b.className = 'off'; b.textContent = '離線中' + (S.pending ? `，${S.pending} 筆待同步` : '') + (S.persistFail ? '（離線存檔未開啟，請不要關閉這頁）' : '，連線後會自動送出'); b.hidden = false; }
+  else if(S.pending){ b.className = 'pend'; b.textContent = `同步中… ${S.pending} 筆`; b.hidden = false; }
+  else b.hidden = true;
+}
+addEventListener('online', showNet); addEventListener('offline', showNet);
+
+/* ================= 對話框（底部抽屜，畫面重繪不會打斷輸入） ================= */
+function sheet(html, onMount){
+  return new Promise(res => {
+    const el = $('#sheet'); el.innerHTML = `<div class="box">${html}</div>`; el.hidden = false;
+    const done = v => { el.hidden = true; el.innerHTML = ''; res(v); };
+    el.onclick = e => { if(e.target === el) done(undefined); };
+    onMount(el, done);
+  });
+}
+function askNumber(title, value, {allowBlank = false, half = true, hint = ''} = {}){
+  return sheet(`<div class="title">${esc(title)}</div>${hint ? `<div class="mute">${esc(hint)}</div>` : ''}
+    <input id="shIn" type="text" inputmode="decimal" value="${esc(fmtN(value))}" autocomplete="off">
+    <div class="row">${allowBlank ? '<button class="btn ghost small" data-x="blank">清空（還沒點）</button>' : ''}<span class="grow"></span>
+    <button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">確定</button></div>`, (el, done) => {
+    const inp = el.querySelector('#shIn'); setTimeout(() => { inp.focus(); inp.select(); }, 50);
+    const ok = () => {
+      const s = inp.value.trim().replace('½', '.5');
+      if(s === '') return allowBlank ? done(null) : toast('請輸入數字');
+      if(half ? !Calc.validHalf(s) : !(isNum(s) && +s >= 0)) return toast(half ? '只能輸入 0 或 0.5 的倍數' : '請輸入 0 以上的數字');
+      done(+s);
+    };
+    inp.onkeydown = e => { if(e.key === 'Enter') ok(); };
+    el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => b.dataset.x === 'ok' ? ok() : done(b.dataset.x === 'blank' ? null : undefined));
+  });
+}
+function askText(title, value){
+  return sheet(`<div class="title">${esc(title)}</div><textarea id="shIn">${esc(value || '')}</textarea>
+    <div class="row"><span class="grow"></span><button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">確定</button></div>`, (el, done) => {
+    const inp = el.querySelector('#shIn'); setTimeout(() => inp.focus(), 50);
+    el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => done(b.dataset.x === 'ok' ? inp.value.trim() : undefined));
+  });
+}
+function confirmBox(msg, okText = '確定', danger = false){
+  return sheet(`<div class="msg">${esc(msg)}</div><div class="row"><span class="grow"></span><button class="btn ghost small" data-x="0">取消</button>
+    <button class="btn small ${danger ? 'danger' : ''}" data-x="1">${esc(okText)}</button></div>`, (el, done) => {
+    el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => done(b.dataset.x === '1'));
+  });
+}
+async function copyText(s){
+  try{ await navigator.clipboard.writeText(s); }
+  catch(e){ const t = document.createElement('textarea'); t.value = s; document.body.appendChild(t); t.select(); document.execCommand('copy'); t.remove(); }
+  toast('已複製');
+}
+
+/* ================= 動作：點數 ================= */
+async function setCount(cnt, cid, k, val){
+  const v = cnt.vendors[cid], cell = ((v.counts || {})[k]) || {}, prev = isNum(cell.counted) ? +cell.counted : null;
+  if(val === prev) return;
+  const mins = +((S.settings || DEFAULTS).conflictMinutes || 10);
+  // 逐格判斷：同一格在 N 分鐘內被別人改過才提醒
+  if(cell.updatedBy && cell.updatedBy !== S.me.email && Date.now() - (cell.updatedAt || 0) < mins * 60000){
+    const ok = await confirmBox(`${cell.updatedByName || cell.updatedBy} 已在 ${fmtTime(cell.updatedAt)} 把這格改成 ${prev === null ? '空白' : fmtN(prev)}，要覆蓋成 ${val === null ? '空白' : fmtN(val)} 嗎？`, '覆蓋');
+    if(!ok) return;
+  }
+  const P = `vendors.${cid}`, C = `${P}.counts.${k}`, w = who();
+  const patch = {[`${C}.counted`]: val === null ? DEL : val, [`${C}.updatedBy`]: w.by, [`${C}.updatedByName`]: w.byName, [`${C}.updatedAt`]: w.at,
+    [`${C}.history`]: UNION({v: val, prev, by: w.by, name: w.byName, at: w.at}), lastCountAt: w.at};
+  if(!cnt.firstCountAt) patch.firstCountAt = w.at;
+  const st = v.status || 'none';
+  if(st === 'none') patch[`${P}.status`] = 'counting';
+  if(st === 'confirmed'){   // 確認後被修改：確認值不動，標黃等 Jay 處理
+    patch[`${C}.changedAfterConfirm`] = true;
+    if(!cell.changedAfterConfirm) patch[`${C}.macPrev`] = prev === null ? DEL : prev;
+    patch[`${P}.modifiedAfterConfirm`] = true;
+  }
+  buzz();
+  write(cnt.id, patch).catch(() => {});
+}
+async function markDone(cnt, cid){
+  if(!navigator.onLine) return toast('「這家點完了」要在有網路時才能按', 4000);
+  let srv;
+  try{ srv = await api.getServer(cnt.id); }catch(e){ return toast('連不上伺服器，請稍後再按：' + e.message, 5000); }
+  const v = (srv && srv.vendors || {})[cid];
+  if(!v) return toast('找不到這家廠商');
+  if(v.status === 'done' && v.doneBy && v.doneBy !== S.me.email){
+    if(!await confirmBox(`${v.doneByName || v.doneBy} 已在 ${fmtTime(v.doneAt)} 點完這家，要覆蓋嗎？`, '覆蓋')) return;
+  }
+  const cfg = cfgFor(srv), w = who(), P = `vendors.${cid}`, patch = {[`${P}.status`]: 'done', [`${P}.doneBy`]: w.by, [`${P}.doneByName`]: w.byName, [`${P}.doneAt`]: w.at, lastCountAt: w.at};
+  const blanks = [];
+  for(const t of Calc.types(cfg)){   // 空白格補 0
+    const cell = (v.counts || {})[t.k];
+    if(!cell || !isNum(cell.counted)){
+      const C = `${P}.counts.${t.k}`; blanks.push(t.name);
+      Object.assign(patch, {[`${C}.counted`]: 0, [`${C}.updatedBy`]: w.by, [`${C}.updatedByName`]: w.byName, [`${C}.updatedAt`]: w.at, [`${C}.history`]: UNION({v: 0, prev: null, by: w.by, name: w.byName, at: w.at, auto: true})});
+    }
+  }
+  if(!srv.firstCountAt) patch.firstCountAt = w.at;
+  await write(cnt.id, patch);
+  toast(blanks.length ? `已點完，${blanks.length} 格空白補 0` : '已點完');
+  S.view = 'home'; render();
+}
+async function reopen(cnt, v){
+  if(v.status === 'done'){
+    if(!await confirmBox('要重新點這家嗎？狀態會退回「點數中」。', '重新點')) return;
+    await write(cnt.id, {[`vendors.${v.cid}.status`]: 'counting'});
+  } else if(v.status === 'confirmed'){
+    if(!await confirmBox('Jay 已經確認過這家。\n你修改的格子會通知 Jay，由 Jay 決定要不要採用。', '我要修改')) return;
+    S.unlocked[cnt.id + v.cid] = true; render();
+  }
+}
+
+/* ================= 動作：確認（管理員） ================= */
+async function setConfirmed(cnt, cid, k){
+  const v = cnt.vendors[cid], cell = (v.counts || {})[k] || {}, cur = Calc.eff(cell), t = cfgFor(cnt).types[k];
+  const val = await askNumber(`更正：${v.name}／${t.name}`, cur, {hint: `同仁點的數字：${isNum(cell.counted) ? fmtN(cell.counted) : '空白'}（原始點數會保留）`});
+  if(val === undefined || val === cur) return;
+  const C = `vendors.${cid}.counts.${k}`, w = who(), confirmedVendor = v.status === 'confirmed';
+  // 廠商還沒確認時，改回跟點數一樣就等於沒更正
+  const same = isNum(cell.counted) && +cell.counted === val && !confirmedVendor;
+  await write(cnt.id, {[`${C}.confirmed`]: same ? DEL : val, [`${C}.correctedBy`]: w.by, [`${C}.correctedByName`]: w.byName, [`${C}.correctedAt`]: w.at,
+    [`${C}.history`]: UNION({kind: 'correct', v: val, prev: cur, by: w.by, name: w.byName, at: w.at})});
+}
+async function setFinal(cnt, cid, g){
+  const v = cnt.vendors[cid], cfg = cfgFor(cnt), f = Calc.final(cnt, v, cid, g, cfg);
+  const val = await askNumber(`最終值：${v.name}／${cfg.groups[g].name}`, f.value, {half: false, hint: `換算 ${fmtN(f.calc)}，建議 ${f.sug}`});
+  if(val === undefined) return;
+  const F = `vendors.${cid}.final.${g}`;
+  await write(cnt.id, val === f.sug ? {[`${F}.adjusted`]: false, [`${F}.value`]: DEL, [`${F}.suggestedAtSet`]: DEL}
+    : {[`${F}.adjusted`]: true, [`${F}.value`]: val, [`${F}.suggestedAtSet`]: f.sug, [`${F}.adjustedBy`]: S.me.email, [`${F}.adjustedAt`]: Date.now()});
+}
+async function setNote(cnt, cid, g){
+  const v = cnt.vendors[cid], f = ((v.final || {})[g]) || {};
+  const s = await askText(`備註：${v.name}／${cfgFor(cnt).groups[g].name}`, f.note);
+  if(s === undefined) return;
+  await write(cnt.id, {[`vendors.${cid}.final.${g}.note`]: s});
+}
+async function confirmVendor(cnt, cid){
+  const v = cnt.vendors[cid], cfg = cfgFor(cnt), forced = v.status !== 'done';
+  if(forced && !await confirmBox(`${v.name} 還沒點完，要強制確認嗎？\n空白的格子會以 0 確認。`, '強制確認', true)) return;
+  const w = who(), P = `vendors.${cid}`, patch = {[`${P}.status`]: 'confirmed', [`${P}.confirmedBy`]: w.by, [`${P}.confirmedByName`]: w.byName, [`${P}.confirmedAt`]: w.at, [`${P}.forced`]: forced};
+  // 確認時把每格的有效值固定成確認值，之後同仁再改也不會自動變
+  for(const t of Calc.types(cfg)){ const e = Calc.eff((v.counts || {})[t.k]); patch[`${P}.counts.${t.k}.confirmed`] = e === null ? 0 : e; }
+  if(forced) patch.log = UNION({action: 'force-confirm', cid, name: v.name, ...w});
+  await write(cnt.id, patch);
+}
+async function unconfirmVendor(cnt, cid){
+  const v = cnt.vendors[cid];
+  if(!await confirmBox(`取消 ${v.name} 的確認？`, '取消確認')) return;
+  await write(cnt.id, {[`vendors.${cid}.status`]: v.doneAt ? 'done' : 'counting', [`vendors.${cid}.forced`]: DEL});
+}
+async function resolveMac(cnt, cid, accept){
+  const v = cnt.vendors[cid], P = `vendors.${cid}`, patch = {[`${P}.modifiedAfterConfirm`]: false}, detail = [];
+  for(const [k, c] of Object.entries(v.counts || {})){
+    if(!c.changedAfterConfirm) continue;
+    detail.push(`${((cfgFor(cnt).types[k]) || {}).name || k} ${fmtN(c.macPrev)}→${fmtN(c.counted)}（${c.updatedByName || ''}）`);
+    if(accept) patch[`${P}.counts.${k}.confirmed`] = isNum(c.counted) ? +c.counted : 0;
+    patch[`${P}.counts.${k}.changedAfterConfirm`] = DEL; patch[`${P}.counts.${k}.macPrev`] = DEL;
+  }
+  patch.log = UNION({action: accept ? 'mac-accept' : 'mac-keep', cid, name: v.name, note: detail.join('；'), ...who()});
+  await write(cnt.id, patch);
+  toast(accept ? '已採用新數字' : '已維持原確認值');
+}
+function lockBlockers(cnt){
+  const vs = vList(cnt), out = [];
+  const notC = vs.filter(v => v.status !== 'confirmed').map(v => v.name);
+  const mac = vs.filter(v => v.modifiedAfterConfirm).map(v => v.name);
+  if(!vs.length) out.push('這次盤點沒有任何廠商');
+  if(notC.length) out.push(`還沒確認：${notC.join('、')}`);
+  if(mac.length) out.push(`確認後被修改、還沒處理：${mac.join('、')}`);
+  return out;
+}
+async function lockCount(cnt){
+  const bl = lockBlockers(cnt);
+  if(bl.length) return toast(bl.join('\n'), 5000);
+  if(!navigator.onLine) return toast('鎖定要在有網路時操作');
+  if(!await confirmBox(`鎖定 ${whName(cnt.wh)} ${cnt.startDate} 的盤點？\n鎖定後同仁不能再修改，換算設定會存一份快照。`, '鎖定')) return;
+  const live = S.settings || DEFAULTS, old = cnt.settingsSnapshot || {}, vs = vList(cnt);
+  const snap = {types: clone(old.types || live.types), groups: clone(old.groups || live.groups), vendors: {}, processNames: clone(old.processNames || {}), diffThreshold: live.diffThreshold ?? 1};
+  for(const v of vs){
+    const lv = (live.vendors || {})[v.cid] || {};
+    snap.vendors[v.cid] = (old.vendors || {})[v.cid] || {overrides: clone(lv.overrides || {}), processMap: clone(lv.processMap || {})};
+    const pm = snap.vendors[v.cid].processMap || {};
+    if(Object.values(pm).some(Boolean) && !snap.processNames[v.cid]){
+      try{ const ps = await getProcs(v.cid); snap.processNames[v.cid] = {}; for(const [g, pid] of Object.entries(pm)){ const p = ps.find(x => x.id === pid); if(p) snap.processNames[v.cid][g] = p.name; } }catch(e){}
+    }
+  }
+  const cfg = {...live, types: snap.types, groups: snap.groups, vendors: snap.vendors}, w = who();
+  const patch = {status: 'locked', lockedBy: w.by, lockedByName: w.byName, lockedAt: w.at, settingsSnapshot: snap, log: UNION({action: 'lock', ...w})};
+  for(const v of vs) for(const g of Calc.groups(cfg)){
+    const f = Calc.final({status: 'counting'}, v, v.cid, g.k, cfg);
+    patch[`vendors.${v.cid}.final.${g.k}`] = {calc: f.calc, suggested: f.sug, value: f.value, adjusted: f.adjusted, note: f.note, ...(f.adjusted ? {suggestedAtSet: ((v.final || {})[g.k] || {}).suggestedAtSet ?? f.sug} : {})};
+  }
+  await write(cnt.id, patch);
+  toast('已鎖定'); S.viewId = cnt.id; S.view = 'fill'; render();
+}
+async function unlockCount(cnt){
+  const other = active();
+  if(other && other.id !== cnt.id) return toast(`目前有進行中的盤點（${other.startDate}），要先鎖定它才能解鎖這一筆`, 5000);
+  const note = await askText('解鎖原因（選填）', '');
+  if(note === undefined) return;
+  await write(cnt.id, {status: 'counting', log: UNION({action: 'unlock', note, ...who()})});
+  S.viewId = null; toast('已解鎖'); render();
+}
+
+/* ================= 動作：開始盤點、增減廠商 ================= */
+async function startCount(date){
+  if(active()) return toast('這個倉已經有進行中的盤點');
+  if(!/^\d{4}-\d{2}-\d{2}$/.test(date)) return toast('日期格式不對');
+  const vs = vendorsForWh(S.wh);
+  if(!vs.length) return toast('這個倉還沒有啟用的廠商，請先到「設定」勾選', 5000);
+  let id = `${S.wh}_${date}`, n = 2;
+  while(await api.exists(id)) id = `${S.wh}_${date}_${n++}`;
+  const w = who(), vendors = {};
+  vs.forEach(v => vendors[v.cid] = {name: v.name, order: v.order, status: 'none'});
+  await api.createCount(id, {wh: S.wh, whName: whName(S.wh), startDate: date, status: 'counting', createdBy: w.by, createdByName: w.byName, createdAt: w.at,
+    vendors, log: [{action: 'start', note: `${vs.length} 家`, ...w}]});
+  S.viewId = null; S.view = 'home'; toast('已開始盤點'); render();
+}
+async function toggleVendorInCount(cnt, cid, on){
+  const w = who(), name = (custOf(cid) || {}).name || (cnt.vendors[cid] || {}).name || cid, cur = cnt.vendors[cid];
+  if(on){
+    const order = (((S.settings || {}).vendors || {})[cid] || {}).order;
+    await write(cnt.id, cur ? {[`vendors.${cid}.removed`]: false, log: UNION({action: 'add-vendor', cid, name, ...w})}
+      : {[`vendors.${cid}`]: {name, order: isNum(order) ? +order : 999, status: 'none'}, log: UNION({action: 'add-vendor', cid, name, ...w})});
+  } else {
+    if(!await confirmBox(`把 ${name} 從這次盤點移除？（已點的數字會保留，可以再加回來）`, '移除', true)) return;
+    await write(cnt.id, {[`vendors.${cid}.removed`]: true, log: UNION({action: 'remove-vendor', cid, name, ...w})});
+  }
+}
+
+/* ================= 設定（管理員） ================= */
+async function ensureSettings(){ if(!S.settingsExists){ await api.setSettings(clone(DEFAULTS)); S.settingsExists = true; } }
+async function getProcs(cid){ if(!S.procCache[cid]) S.procCache[cid] = await api.processes(cid); return S.procCache[cid]; }
+async function setVendor(cid, patch){
+  await ensureSettings();
+  const p = {}; for(const [k, v] of Object.entries(patch)) p[`vendors.${cid}.${k}`] = v;
+  await api.updSettings(p).catch(e => toast('設定存檔失敗：' + e.message, 5000));
+}
+function seedMatch(list, wh){
+  const norm = s => String(s || '').toLowerCase().replace(/股份有限公司|有限公司|[\s()（）]/g, '');
+  const inWh = S.customers.filter(c => matchWh(c.wh, wh)), res = [];
+  for(const [no, nm] of list){
+    const hit = pool => pool.filter(c => { const a = norm(c.name), b = norm(nm); return a && b && (a.includes(b) || b.includes(a)); });
+    let m = hit(inWh); if(!m.length) m = hit(S.customers);
+    res.push({no, nm, m});
+  }
+  return res;
+}
+async function applySeed(){
+  const text = await askText('貼上紙本名單（每行「編號 名稱」，例如「3 甲廠商」）', '');
+  if(!text) return;
+  const list = parseSeed(text), wh = S.wh === TEST_WH ? defaultWh() : S.wh;
+  if(!list.length) return toast('沒有讀到名單，格式是每行「編號 名稱」', 4000);
+  const res = seedMatch(list, wh), ok = res.filter(r => r.m.length === 1);
+  if(!await confirmBox(`名單 ${list.length} 家中，${ok.length} 家只對到一個客戶，要啟用並套用紙本編號嗎？\n其餘的請手動勾選。`, '套用')) return;
+  await ensureSettings();
+  const p = {};
+  ok.forEach(r => { const c = r.m[0]; p[`vendors.${c.id}.enabled`] = true; p[`vendors.${c.id}.order`] = r.no; p[`vendors.${c.id}.wh`] = wh; });
+  await api.updSettings(p);
+  S.seedResult = res; render();
+}
+
+/* ================= 匯出 ================= */
+function exportXlsx(cnt){
+  const cfg = cfgFor(cnt), types = Calc.types(cfg), groups = Calc.groups(cfg), a = [], b = [], c = [];
+  for(const v of vList(cnt)){
+    for(const t of types){
+      const cell = (v.counts || {})[t.k] || {};
+      a.push({廠商: v.name, 位置: t.name, 單位: Calc.unit(cfg, v.cid, t.k), 點數: isNum(cell.counted) ? +cell.counted : '', 確認數: Calc.eff(cell) ?? '',
+        更正: isNum(cell.confirmed) && isNum(cell.counted) && +cell.confirmed !== +cell.counted ? '是' : '', 點數人: cell.updatedByName || '', 點數時間: fmtTime(cell.updatedAt), 更正人: cell.correctedByName || ''});
+      for(const h of cell.history || []) c.push({廠商: v.name, 位置: t.name, 動作: h.kind === 'correct' ? '更正' : h.auto ? '點完補0' : '點數', 原值: h.prev ?? '', 新值: h.v ?? '', 人: h.name || h.by, 時間: fmtTime(h.at)});
+    }
+    for(const g of groups){
+      const f = Calc.final(cnt, v, v.cid, g.k, cfg), pn = ((cnt.settingsSnapshot || {}).processNames || {})[v.cid] || {};
+      b.push({廠商: v.name, 收費項目: g.name, 工序名稱: pn[g.k] || '', 換算值: f.calc, 建議值: f.sug, 最終值: f.value, Jay調整: f.adjusted ? '是' : '', 備註: f.note,
+        點完: v.doneByName ? `${v.doneByName} ${fmtTime(v.doneAt)}` : '', 確認: v.confirmedByName ? `${v.confirmedByName} ${fmtTime(v.confirmedAt)}${v.forced ? '（強制）' : ''}` : ''});
+    }
+  }
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(b), '最終值');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(a), '點數明細');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(c), '修改紀錄');
+  XLSX.writeFile(wb, `實際佔倉盤點_${whName(cnt.wh)}_${cnt.startDate}${cnt.status === 'locked' ? '' : '_未鎖定'}.xlsx`);
+}
+
+/* ================= 畫面 ================= */
+function render(){
+  if(!S.me || !S.settings && !S.settingsLoaded) return;
+  if(S.view === 'settings' && S.dirty) return;   // 設定表單有未儲存的修改時不重繪
+  const app = $('#app'), cnt = viewCount(), y = scrollY;
+  let html = '';
+  if(S.counts === null) html = '<div class="card">讀取盤點資料…</div>';
+  else if(S.view === 'vendor' && cnt && cnt.vendors[S.cid]) html = vVendor(cnt, cnt.vendors[S.cid]);
+  else if(S.view === 'confirm' && cnt && S.me.admin) html = vConfirm(cnt);
+  else if(S.view === 'fill' && cnt) html = vFill(cnt);
+  else if(S.view === 'history') html = vHistory();
+  else if(S.view === 'settings' && S.me.admin) html = vSettings();
+  else if(S.view === 'members' && cnt && S.me.admin) html = vMembers(cnt);
+  else if(S.view === 'log' && cnt) html = vLog(cnt);
+  else { S.view = S.view === 'vendor' || S.view === 'confirm' || S.view === 'fill' || S.view === 'members' || S.view === 'log' ? 'home' : S.view; html = vHome(cnt); }
+  if(S.persistFail) html = `<div class="alert a-warn">離線存檔沒有開啟（${esc(S.persistFail)}）：斷線時輸入的數字要等連線才會存，請不要關閉這頁。</div>` + html;
+  app.innerHTML = html;
+  scrollTo(0, y);
+  renderNav(); showNet();
+}
+function renderNav(){
+  const n = $('#nav'), cur = S.view === 'vendor' ? 'home' : S.view;
+  const items = [['home', '▦', '盤點']];
+  if(S.me.admin) items.push(['confirm', '✓', '確認']);
+  items.push(['fill', '⧉', '回填清單'], ['history', '⟲', '歷史']);
+  if(S.me.admin) items.push(['settings', '⚙', '設定']);
+  n.innerHTML = items.map(([k, i, t]) => `<button data-act="go" data-v="${k}" class="${cur === k ? 'on' : ''}"><b>${i}</b>${t}</button>`).join('');
+  n.hidden = false;
+}
+function headCard(cnt){
+  const vs = vList(cnt), done = vs.filter(v => v.status === 'done' || v.status === 'confirmed').length, conf = vs.filter(v => v.status === 'confirmed').length;
+  const viewing = S.viewId && (active() ? active().id !== cnt.id : (latest() || {}).id !== cnt.id);
+  return `<div class="card">
+    ${viewing ? `<div class="alert a-info">正在看過去的盤點（唯讀）。<button class="btn small ghost" data-act="back-active">回到目前</button></div>` : ''}
+    <div class="row"><div class="grow"><div class="title">${esc(whName(cnt.wh))} ${esc(cnt.startDate)} 盤點</div>
+    <div class="mute">${cnt.firstCountAt ? `點數時間 ${fmtTime(cnt.firstCountAt)} ～ ${fmtTime(cnt.lastCountAt)}` : '還沒有人開始點'}${cnt.status === 'locked' ? `・${esc(cnt.lockedByName || '')} ${fmtTime(cnt.lockedAt)} 鎖定` : ''}</div></div>
+    <span class="chip ${cnt.status === 'locked' ? 'c-locked' : 'c-counting'}">${cnt.status === 'locked' ? '已鎖定' : '盤點中'}</span></div>
+    <div class="prog"><div style="width:${vs.length ? done / vs.length * 100 : 0}%"></div></div>
+    <div class="row mute"><span class="grow">已點完 <b style="color:var(--ink);font-size:16px">${done}／${vs.length}</b> 家</span>${S.me.admin ? `<span>已確認 ${conf}／${vs.length}</span>` : ''}</div>
+  </div>`;
+}
+function macBanner(cnt){
+  if(!S.me.admin) return '';
+  const m = vList(cnt).filter(v => v.modifiedAfterConfirm);
+  return m.length ? `<div class="alert a-warn">⚠ 有 ${m.length} 家確認後被修改：${m.map(v => esc(v.name)).join('、')}。<button class="btn small" data-act="go" data-v="confirm">去處理</button></div>` : '';
+}
+function vHome(cnt){
+  if(!S.settingsExists && !S.me.admin) return '<div class="card">管理員還沒設定盤點頁。</div>';
+  if(!cnt){
+    const last = (S.counts || []).filter(c => c.status === 'locked').sort((a, b) => b.startDate.localeCompare(a.startDate))[0];
+    return `<div class="card"><div class="title">${esc(whName(S.wh))}：目前沒有進行中的盤點</div>
+      ${last ? `<div class="mute">上次盤點：${esc(last.startDate)}（已鎖定）<button class="btn small ghost" data-act="open" data-id="${esc(last.id)}">查看</button></div>` : '<div class="mute">還沒有任何盤點紀錄</div>'}</div>
+      ${S.me.admin ? `<div class="card"><div class="title">開始盤點</div><div class="mute">會帶入設定裡「${esc(whName(S.wh))}」啟用的 ${vendorsForWh(S.wh).length} 家廠商</div>
+        <div class="row" style="margin-top:8px"><input id="startDate" type="date" value="${getTodayTW()}" style="padding:10px;border:1px solid var(--line);border-radius:10px;font-size:16px">
+        <button class="btn small" data-act="start">開始盤點</button></div></div>` : '<div class="card mute">等 Jay 開始本次盤點後，這裡會出現廠商清單。</div>'}`;
+  }
+  const locked = cnt.status === 'locked';
+  return headCard(cnt) + macBanner(cnt) + `<div class="vlist">` + vList(cnt).map(v => {
+    const cells = Object.values(v.counts || {}), lastU = cells.filter(c => c.updatedAt).sort((a, b) => b.updatedAt - a.updatedAt)[0];
+    return `<button data-act="vendor" data-cid="${esc(v.cid)}"><span class="no">${isNum(v.order) && v.order < 999 ? v.order : ''}</span>
+      <span class="nm">${esc(v.name)}${v.status === 'counting' && lastU ? `<div class="sub">${esc(lastU.updatedByName || '')} ${fmtTime(lastU.updatedAt)}</div>` : ''}</span>${stChip(v)}</button>`;
+  }).join('') + `</div>` + (S.me.admin ? `<div class="row">${locked ? '' : '<button class="btn small ghost" data-act="go" data-v="members">加入／移除廠商</button>'}
+    <button class="btn small ghost" data-act="go" data-v="log">操作紀錄</button><button class="btn small ghost" data-act="export">匯出 Excel</button><button class="btn small ghost" data-act="qr">QR code</button></div>` : '');
+}
+function vVendor(cnt, vRaw){
+  const v = {cid: S.cid, ...vRaw}, cfg = cfgFor(cnt), prev = prevLocked(cnt), pv = prev && (prev.vendors || {})[v.cid];
+  const edit = canEditCounts(cnt, v), st = stOf(v), unlockedConfirmed = edit && (v.status === 'confirmed');
+  const rows = Calc.types(cfg).map(t => {
+    const cell = (v.counts || {})[t.k] || {}, val = isNum(cell.counted) ? +cell.counted : null, last = pv ? Calc.eff((pv.counts || {})[t.k]) : null, u = Calc.unit(cfg, v.cid, t.k);
+    return `<div class="cell"><div class="lbl"><b>${esc(t.name)}</b><span class="mute">${u !== 1 ? `1 個 = ${fmtN(u)} 單位・` : ''}</span>${last !== null ? `<span class="last">上次 ${fmtN(last)}</span>` : ''}
+      ${cell.updatedAt ? `<div class="mute">${esc(cell.updatedByName || '')} ${fmtTime(cell.updatedAt)}${cell.changedAfterConfirm ? '・<span style="color:var(--warn)">確認後修改</span>' : ''}</div>` : ''}</div>
+      <button class="pm" data-act="inc" data-k="${t.k}" data-d="-1" ${edit ? '' : 'disabled'}>－</button>
+      <button class="num ${val === null ? 'blank' : ''}" data-act="type" data-k="${t.k}" ${edit ? '' : 'disabled'}>${val === null ? '未點' : fmtN(val)}</button>
+      <button class="pm" data-act="inc" data-k="${t.k}" data-d="1" ${edit ? '' : 'disabled'}>＋</button>
+      <button class="pm half" data-act="inc" data-k="${t.k}" data-d="0.5" ${edit ? '' : 'disabled'}>＋½</button></div>`;
+  }).join('');
+  let foot = '';
+  if(cnt.status === 'locked') foot = '<div class="mute">這次盤點已鎖定，不能修改。</div>';
+  else if(edit && unlockedConfirmed) foot = `<div class="alert a-warn">Jay 已確認過這家，你改的格子會通知 Jay。</div><button class="btn sec" data-act="relock-local">改完了</button>`;
+  else if(edit) foot = `<button class="btn ok" data-act="done">這家點完了</button><div class="mute" style="margin-top:6px">按下後，還是空白的格子會自動補 0。</div>`;
+  else if(v.status === 'done') foot = `<button class="btn ghost" data-act="reopen">重新點這家</button>`;
+  else if(v.status === 'confirmed') foot = `<button class="btn ghost" data-act="reopen">修改這家（會通知 Jay）</button>`;
+  return `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-v="home">‹ 廠商列表</button><span class="grow"></span>${stChip(v)}</div>
+    <div class="card"><div class="title">${esc(v.name)}</div>
+    ${v.doneByName ? `<div class="mute">點完：${esc(v.doneByName)} ${fmtTime(v.doneAt)}</div>` : ''}${rows}</div>${foot}`;
+}
+function vConfirm(cnt){
+  const cfg = cfgFor(cnt), prev = prevLocked(cnt), th = +((S.settings || DEFAULTS).diffThreshold ?? 1), locked = cnt.status === 'locked', bl = lockBlockers(cnt);
+  const types = Calc.types(cfg), groups = Calc.groups(cfg);
+  const top = locked ? `<div class="card"><div class="row"><span class="grow">已鎖定（${esc(cnt.lockedByName || '')} ${fmtTime(cnt.lockedAt)}）</span><button class="btn small danger" data-act="unlock">解鎖</button></div></div>`
+    : `<div class="card">${bl.length ? `<div class="mute">還不能鎖定：</div><ul style="margin:4px 0 8px;padding-left:20px;font-size:14px">${bl.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '<div class="mute">全部確認完成，可以鎖定。</div>'}
+      <button class="btn" data-act="lock" ${bl.length ? 'disabled' : ''}>鎖定並產生回填清單</button></div>`;
+  const cards = vList(cnt).map(v => {
+    const pv = prev && (prev.vendors || {})[v.cid], st = stOf(v), edit = !locked;
+    let mac = '';
+    if(v.modifiedAfterConfirm){
+      const ch = Object.entries(v.counts || {}).filter(([, c]) => c.changedAfterConfirm);
+      mac = `<div class="macbox"><b>⚠ 確認後被修改</b>${ch.map(([k, c]) => `<div>${esc((cfg.types[k] || {}).name || k)}：${esc(c.updatedByName || '')} ${fmtTime(c.updatedAt)} 改 ${fmtN(c.macPrev) || '空白'}→${fmtN(c.counted) || '空白'}（你的確認值 ${fmtN(c.confirmed)}）</div>`).join('')}
+        <div class="row" style="margin-top:6px"><button class="btn small" data-act="mac-accept" data-cid="${esc(v.cid)}">採用新數字</button><button class="btn small ghost" data-act="mac-keep" data-cid="${esc(v.cid)}">維持原確認值</button></div></div>`;
+    }
+    const cellRows = types.map(t => {
+      const cell = (v.counts || {})[t.k] || {}, e = Calc.eff(cell), last = pv ? Calc.eff((pv.counts || {})[t.k]) : null;
+      // 確認後被修改、還沒處理的格子不算「更正」，以免誤會
+      const fixed = isNum(cell.confirmed) && isNum(cell.counted) && +cell.confirmed !== +cell.counted && !cell.changedAfterConfirm;
+      const diff = last !== null && e !== null && Math.abs(e - last) >= th;
+      return `<tr class="${diff ? 'diff' : ''}"><td>${esc(t.name)}</td><td class="n">${isNum(cell.counted) ? fmtN(cell.counted) : '<span class="mute">空白</span>'}</td>
+        <td class="n mute">${last !== null ? fmtN(last) : ''}</td>
+        <td class="n">${edit ? `<button class="ed ${fixed ? 'fix' : ''}" data-act="fix" data-cid="${esc(v.cid)}" data-k="${t.k}">${e === null ? '—' : fmtN(e)}</button>` : (e === null ? '—' : fmtN(e))}${fixed ? '<span class="badge b-fix">更正</span>' : ''}</td></tr>`;
+    }).join('');
+    const grpRows = groups.map(g => {
+      const f = Calc.final(cnt, v, v.cid, g.k, cfg), lastCalc = pv ? Calc.calc(cfgFor(prev), pv, v.cid, g.k) : null, diff = lastCalc !== null && Math.abs(f.calc - lastCalc) >= th;
+      return `<tr class="${diff ? 'diff' : ''}"><td><b>${esc(g.name)}</b>${lastCalc !== null ? `<div class="mute">上次換算 ${fmtN(lastCalc)}</div>` : ''}</td><td class="n">${fmtN(f.calc)}</td><td class="n">${f.sug}</td>
+        <td class="n">${edit ? `<button class="ed ${f.adjusted ? 'adj' : ''}" data-act="final" data-cid="${esc(v.cid)}" data-g="${g.k}">${fmtN(f.value)}</button>` : `<b>${fmtN(f.value)}</b>`}
+        ${f.adjusted ? '<span class="badge b-adj">Jay 調整過</span>' : ''}${f.stale ? `<span class="badge b-stale">建議值已變成 ${f.sug}</span>` : ''}
+        ${edit ? `<div><button class="btn small ghost" style="padding:2px 8px;font-size:12px" data-act="note" data-cid="${esc(v.cid)}" data-g="${g.k}">${f.note ? '備註：' + esc(f.note) : '＋備註'}</button></div>` : (f.note ? `<div class="mute">${esc(f.note)}</div>` : '')}</td></tr>`;
+    }).join('');
+    const btn = locked ? '' : v.status === 'confirmed' ? `<button class="btn small ghost" data-act="unconfirm" data-cid="${esc(v.cid)}">取消確認</button>`
+      : `<button class="btn small ${v.status === 'done' ? 'ok' : 'danger'}" data-act="confirm-v" data-cid="${esc(v.cid)}">✓ ${v.status === 'done' ? '已確認' : '強制確認'}</button>`;
+    return `<div class="card"><div class="row"><b class="grow" style="font-size:17px">${isNum(v.order) && v.order < 999 ? v.order + '. ' : ''}${esc(v.name)}</b>${stChip(v)}${btn}</div>
+      ${v.status !== 'done' && v.status !== 'confirmed' ? '<div class="mute" style="color:var(--bad)">還沒點完</div>' : ''}${v.forced ? '<div class="mute" style="color:var(--bad)">強制確認</div>' : ''}
+      ${mac}
+      <table><tr><th>位置</th><th class="n">點數</th><th class="n">上次</th><th class="n">確認值</th></tr>${cellRows}</table>
+      <table style="margin-top:6px"><tr><th>收費項目</th><th class="n">換算</th><th class="n">建議</th><th class="n">最終</th></tr>${grpRows}</table></div>`;
+  }).join('');
+  return headCard(cnt) + macBanner(cnt).replace(/<button[^>]*>去處理<\/button>/, '') + top + `<div class="mute" style="margin:0 2px 8px">和上次差異 ≥ ${th} 的列標成橘色${prev ? `（比對 ${esc(prev.startDate)}）` : '（沒有已鎖定的上一次盤點，不比對）'}。點確認值、最終值可以修改。</div>` + cards;
+}
+function vFill(cnt){
+  const cfg = cfgFor(cnt), groups = Calc.groups(cfg), pnSnap = (cnt.settingsSnapshot || {}).processNames || {}, locked = cnt.status === 'locked';
+  const pname = (cid, g) => {
+    if(locked && pnSnap[cid]) return pnSnap[cid][g] || '';
+    const pid = (((cfg.vendors || {})[cid] || {}).processMap || {})[g]; if(!pid) return '';
+    const ps = S.procCache[cid]; if(!ps){ getProcs(cid).then(render).catch(() => {}); return ''; }
+    return (ps.find(p => p.id === pid) || {}).name || '';
+  };
+  const vs = vList(cnt);
+  const rows = vs.map((v, i) => `<tr><td class="copyable" data-act="copy-cell" data-i="${i}" data-g="">${esc(v.name)}</td>` + groups.map(g => {
+    const f = Calc.final(cnt, v, v.cid, g.k, cfg), pn = pname(v.cid, g.k);
+    return `<td class="n copyable" data-act="copy-cell" data-i="${i}" data-g="${g.k}"><b style="font-size:18px">${fmtN(f.value)}</b>${pn ? `<div class="mute">${esc(pn)}</div>` : ''}</td>`;
+  }).join('') + '</tr>').join('');
+  return headCard(cnt) + (locked ? '' : '<div class="alert a-warn">還沒鎖定，下面的數字可能還會變。</div>') + `<div class="card">
+    <div class="row" style="margin-bottom:8px"><b class="grow">倉儲費回填清單</b><button class="btn small" data-act="copy-all">複製整表</button></div>
+    <div class="mute">點任一格可以單獨複製。整表是 Tab 分隔，可以直接貼進 Excel。</div>
+    <table><tr><th>廠商</th>${groups.map(g => `<th class="n">${esc(g.name)}</th>`).join('')}</tr>${rows}</table></div>
+    <button class="btn ghost" data-act="export">匯出 Excel（點數、更正、最終值、點數人）</button>`;
+}
+function vHistory(){
+  const list = (S.counts || []).slice().sort((a, b) => b.startDate.localeCompare(a.startDate) || (b.createdAt || 0) - (a.createdAt || 0));
+  return `<div class="card"><div class="title">${esc(whName(S.wh))} 盤點歷史</div>${list.length ? '' : '<div class="mute">還沒有紀錄</div>'}</div><div class="vlist">` + list.map(c => {
+    const vs = vList(c);
+    return `<button data-act="open" data-id="${esc(c.id)}"><span class="nm">${esc(c.startDate)}<div class="sub">${vs.length} 家${c.lockedByName ? `・${esc(c.lockedByName)} ${fmtTime(c.lockedAt)} 鎖定` : ''}</div></span>
+      <span class="chip ${c.status === 'locked' ? 'c-locked' : 'c-counting'}">${c.status === 'locked' ? '已鎖定' : '盤點中'}</span></button>`;
+  }).join('') + '</div>';
+}
+function vLog(cnt){
+  const A = {start: '開始盤點', lock: '鎖定', unlock: '解鎖', 'add-vendor': '加入廠商', 'remove-vendor': '移除廠商', 'force-confirm': '強制確認', 'mac-accept': '確認後修改：採用新數字', 'mac-keep': '確認後修改：維持原確認值'};
+  const list = (cnt.log || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0));
+  return `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-v="home">‹ 返回</button></div><div class="card"><div class="title">操作紀錄</div><div class="loglist">` +
+    (list.map(l => `<div><b>${esc(A[l.action] || l.action)}</b>${l.name ? ` ${esc(l.name)}` : ''}　<span class="mute">${esc(l.byName || l.by || '')} ${fmtTime(l.at)}</span>${l.note ? `<div class="mute">${esc(l.note)}</div>` : ''}</div>`).join('') || '<div class="mute">沒有紀錄</div>') + '</div></div>';
+}
+function vMembers(cnt){
+  const inCnt = cnt.vendors || {}, all = new Map();
+  vendorsForWh(cnt.wh).forEach(v => all.set(v.cid, v.name));
+  Object.entries(inCnt).forEach(([cid, v]) => all.set(cid, v.name));
+  S.customers.filter(c => matchWh(c.wh, cnt.wh === TEST_WH ? defaultWh() : cnt.wh)).forEach(c => all.has(c.id) || all.set(c.id, c.name));
+  return `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-v="home">‹ 返回</button></div><div class="card"><div class="title">這次盤點的廠商</div>
+    <div class="mute">只影響這一次，不會改設定。加入、移除都會記在操作紀錄。</div><table>` +
+    [...all.entries()].map(([cid, name]) => { const on = inCnt[cid] && !inCnt[cid].removed;
+      return `<tr><td>${esc(name)}</td><td class="n"><button class="btn small ${on ? 'ghost' : 'sec'}" data-act="member" data-cid="${esc(cid)}" data-on="${on ? 0 : 1}">${on ? '移除' : '加入'}</button></td></tr>`; }).join('') + '</table></div>';
+}
+function vSettings(){
+  const st = S.settings || DEFAULTS, types = Object.entries(st.types || {}).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99)), groups = Object.entries(st.groups || {});
+  const realWh = S.wh === TEST_WH ? defaultWh() : S.wh;
+  const custs = S.customers.filter(c => matchWh(c.wh, realWh) || ((st.vendors || {})[c.id] || {}).wh === realWh).sort((a, b) => {
+    const va = (st.vendors || {})[a.id] || {}, vb = (st.vendors || {})[b.id] || {};
+    return (vb.enabled ? 1 : 0) - (va.enabled ? 1 : 0) || (va.order ?? 999) - (vb.order ?? 999) || a.name.localeCompare(b.name);
+  });
+  const ts = Calc.types(st);
+  const seed = S.seedResult ? `<div class="alert a-info">${S.seedResult.map(r => `${r.no}.${esc(r.nm)}：${r.m.length === 1 ? '✓ ' + esc(r.m[0].name) : r.m.length ? '⚠ 對到多個（' + r.m.map(m => esc(m.name)).join('、') + '），請手動勾選' : '✗ 找不到，請手動勾選'}`).join('<br>')}</div>` : '';
+  return `<div class="card set"><div class="title">位置種類與換算</div>${S.settingsExists ? '' : '<div class="alert a-warn">還沒有設定，按「儲存」會用預設值建立。</div>'}
+    <table><tr><th>名稱</th><th>單位</th><th>收費項目</th><th>啟用</th><th>排序</th></tr>
+    ${types.map(([k, t]) => `<tr><td><input type="text" data-set="types.${k}.name" value="${esc(t.name)}"></td><td style="width:62px"><input type="number" step="0.05" data-set="types.${k}.unit" value="${esc(t.unit)}"></td>
+      <td><select data-set="types.${k}.group">${groups.map(([gk, g]) => `<option value="${gk}" ${t.group === gk ? 'selected' : ''}>${esc(g.name)}</option>`).join('')}</select></td>
+      <td><input type="checkbox" data-set="types.${k}.enabled" ${t.enabled ? 'checked' : ''}></td><td style="width:50px"><input type="number" data-set="types.${k}.order" value="${esc(t.order)}"></td></tr>`).join('')}</table>
+    <table style="margin-top:8px">${groups.map(([gk, g]) => `<tr><td>收費項目 ${gk}</td><td><input type="text" data-set="groups.${gk}.name" value="${esc(g.name)}"></td></tr>`).join('')}
+      <tr><td>差異標色門檻</td><td><input type="number" step="0.5" data-set="diffThreshold" value="${esc(st.diffThreshold ?? 1)}"></td></tr>
+      <tr><td>覆蓋提醒（分鐘內被別人改過）</td><td><input type="number" data-set="conflictMinutes" value="${esc(st.conflictMinutes ?? 10)}"></td></tr></table>
+    <div class="row" style="margin-top:8px"><span class="grow mute">${S.dirty ? '有未儲存的修改' : ''}</span><button class="btn small" data-act="save-settings">儲存</button></div></div>
+    <div class="card set"><div class="title">${esc(whName(realWh))} 的廠商</div>
+    <div class="mute">名稱讀「客戶主檔」。勾選＝列入盤點；排序可以沿用紙本編號。換算覆寫空白＝用預設。</div>
+    <div class="row" style="margin:8px 0"><button class="btn small sec" data-act="seed">貼上紙本名單自動對應</button></div>${seed}
+    <table><tr><th>啟用</th><th>排序</th><th>廠商</th></tr>${custs.map(c => { const v = (st.vendors || {})[c.id] || {};
+      return `<tr><td><input type="checkbox" data-vset="enabled" data-cid="${esc(c.id)}" ${v.enabled ? 'checked' : ''}></td><td style="width:60px"><input type="number" data-vset="order" data-cid="${esc(c.id)}" value="${esc(v.order ?? '')}"></td>
+      <td>${esc(c.name)}${v.enabled ? `<details data-cid="${esc(c.id)}"><summary>換算覆寫、工序對應${Object.values(v.overrides || {}).some(isNum) ? '（有覆寫）' : ''}</summary>
+        <table>${ts.map(t => `<tr><td>${esc(t.name)}</td><td style="width:80px"><input type="number" step="0.05" placeholder="${esc(t.unit)}" data-vset="overrides.${t.k}" data-cid="${esc(c.id)}" value="${esc(((v.overrides || {})[t.k]) ?? '')}"></td></tr>`).join('')}
+        ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)} 工序</td><td>${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table></details>` : ''}</td></tr>`; }).join('')}</table></div>
+    <div class="card"><div class="title">其他</div><div class="row"><button class="btn small ghost" data-act="qr">QR code</button><span class="mute">登入：${esc(S.me.name)}（管理員）</span></div></div>`;
+}
+function procSelect(cid, g, pid){
+  const ps = S.procCache[cid];
+  if(!ps) return `<button class="btn small ghost" data-act="load-proc" data-cid="${esc(cid)}">讀取工序</button>`;
+  const st = ps.filter(p => p.category === '倉儲'), list = st.length ? st : ps;
+  return `<select data-vset="processMap.${g}" data-cid="${esc(cid)}"><option value="">（不對應）</option>${list.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+}
+function showQR(){
+  const url = location.origin + location.pathname;
+  let svg = '';
+  try{ const q = qrcode(0, 'M'); q.addData(url); q.make(); svg = q.createSvgTag({cellSize: 6, margin: 2}); }catch(e){ svg = '<div class="mute">QR code 產生失敗</div>'; }
+  sheet(`<div class="title">掃描開啟盤點頁</div><div style="text-align:center">${svg}</div><div class="mute" style="word-break:break-all;text-align:center">${esc(url)}</div>
+    <div class="row" style="margin-top:10px"><button class="btn small ghost" data-x="copy">複製網址</button><span class="grow"></span><button class="btn small ghost" data-x="print">列印</button><button class="btn small" data-x="close">關閉</button></div>`, (el, done) => {
+    el.querySelector('[data-x=copy]').onclick = () => copyText(url);
+    el.querySelector('[data-x=print]').onclick = () => { const w = open('', '_blank'); if(!w) return toast('彈出視窗被擋住了'); w.document.write(`<div style="text-align:center;font-family:sans-serif;margin-top:40px"><h1>實際佔倉盤點</h1>${svg.replace(/width="\d+"/, 'width="360"').replace(/height="\d+"/, 'height="360"')}<p>${esc(url)}</p><p>用公司的 Google 帳號登入</p></div>`); w.document.close(); w.print(); };
+    el.querySelector('[data-x=close]').onclick = () => done();
+  });
+}
+
+/* ================= 事件 ================= */
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-act]'); if(!b || b.disabled) return;
+  const a = b.dataset.act, cnt = viewCount(), cid = b.dataset.cid;
+  try{
+    if(a === 'go'){ S.view = b.dataset.v; if(S.view !== 'settings') S.dirty = false; if(S.view === 'home' && cnt) Object.keys(S.unlocked).forEach(k => k.startsWith(cnt.id) && delete S.unlocked[k]); render(); scrollTo(0, 0); }
+    else if(a === 'vendor'){ S.cid = cid; S.view = 'vendor'; render(); scrollTo(0, 0); }
+    else if(a === 'open'){ S.viewId = b.dataset.id; S.view = 'home'; render(); scrollTo(0, 0); }
+    else if(a === 'back-active'){ S.viewId = null; S.view = 'home'; render(); }
+    else if(a === 'start') await startCount(($('#startDate') || {}).value || getTodayTW());
+    else if(a === 'inc'){
+      const v = cnt.vendors[S.cid], cell = (v.counts || {})[b.dataset.k] || {}, cur = isNum(cell.counted) ? +cell.counted : null, d = +b.dataset.d;
+      if(d < 0 && cur === null) return;
+      await setCount(cnt, S.cid, b.dataset.k, Math.max(0, r3((cur || 0) + d)));
+    }
+    else if(a === 'type'){
+      const v = cnt.vendors[S.cid], k = b.dataset.k, cell = (v.counts || {})[k] || {};
+      const val = await askNumber(`${v.name}／${cfgFor(cnt).types[k].name}`, cell.counted, {allowBlank: true});
+      if(val !== undefined) await setCount(viewCount(), S.cid, k, val);
+    }
+    else if(a === 'done') await markDone(cnt, S.cid);
+    else if(a === 'reopen') await reopen(cnt, {cid: S.cid, ...cnt.vendors[S.cid]});
+    else if(a === 'relock-local'){ delete S.unlocked[cnt.id + S.cid]; S.view = 'home'; render(); }
+    else if(a === 'fix') await setConfirmed(cnt, cid, b.dataset.k);
+    else if(a === 'final') await setFinal(cnt, cid, b.dataset.g);
+    else if(a === 'note') await setNote(cnt, cid, b.dataset.g);
+    else if(a === 'confirm-v') await confirmVendor(cnt, cid);
+    else if(a === 'unconfirm') await unconfirmVendor(cnt, cid);
+    else if(a === 'mac-accept' || a === 'mac-keep') await resolveMac(cnt, cid, a === 'mac-accept');
+    else if(a === 'lock') await lockCount(cnt);
+    else if(a === 'unlock') await unlockCount(cnt);
+    else if(a === 'member') await toggleVendorInCount(cnt, cid, b.dataset.on === '1');
+    else if(a === 'export') exportXlsx(cnt);
+    else if(a === 'qr') showQR();
+    else if(a === 'copy-all'){
+      const cfg = cfgFor(cnt), gs = Calc.groups(cfg);
+      copyText([['廠商', ...gs.map(g => g.name)].join('\t'), ...vList(cnt).map(v => [v.name, ...gs.map(g => fmtN(Calc.final(cnt, v, v.cid, g.k, cfg).value))].join('\t'))].join('\n'));
+    }
+    else if(a === 'copy-cell'){
+      const v = vList(cnt)[+b.dataset.i]; if(!v) return;
+      copyText(b.dataset.g ? fmtN(Calc.final(cnt, v, v.cid, b.dataset.g, cfgFor(cnt)).value) : v.name);
+    }
+    else if(a === 'save-settings') await saveSettingsForm();
+    else if(a === 'seed') await applySeed();
+    else if(a === 'load-proc'){ await getProcs(cid); render(); }
+  }catch(err){ console.error(err); toast('發生錯誤：' + err.message, 5000); }
+});
+document.addEventListener('input', e => { if(e.target.dataset.set !== undefined){ S.dirty = true; const m = document.querySelector('.set .mute.grow'); if(m) m.textContent = '有未儲存的修改'; } });
+document.addEventListener('change', async e => {
+  const el = e.target, key = el.dataset.vset; if(!key) return;
+  const cid = el.dataset.cid, realWh = S.wh === TEST_WH ? defaultWh() : S.wh;
+  let val = el.type === 'checkbox' ? el.checked : el.value;
+  if(key === 'order' || key.startsWith('overrides.')) val = val === '' ? DEL : +val;
+  if(key.startsWith('processMap.') && val === '') val = DEL;
+  const patch = {[key]: val};
+  if(key === 'enabled' && val) patch.wh = realWh;
+  await setVendor(cid, patch);
+});
+async function saveSettingsForm(){
+  const st = clone(S.settings || DEFAULTS), obj = {types: st.types, groups: st.groups, diffThreshold: st.diffThreshold, conflictMinutes: st.conflictMinutes};
+  document.querySelectorAll('[data-set]').forEach(el => {
+    const ks = el.dataset.set.split('.'); let o = obj; for(let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
+    const k = ks[ks.length - 1];
+    o[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? 0 : +el.value) : el.value;
+  });
+  for(const [k, t] of Object.entries(obj.types)) if(!(t.unit >= 0)) return toast(`${t.name || k} 的單位不正確`);
+  await api.setSettings(obj); S.settingsExists = true; S.dirty = false; toast('設定已儲存'); render();
+}
+
+/* ================= 管理員：確認後被修改的即時提示 ================= */
+function detectMac(){
+  if(!S.me || !S.me.admin) return;
+  const cnt = active(); if(!cnt) return;
+  const fresh = [];
+  for(const v of vList(cnt)) for(const [k, c] of Object.entries(v.counts || {})) if(c.changedAfterConfirm){
+    const key = `${cnt.id}:${v.cid}:${k}:${c.updatedAt}`;
+    if(!S.macSeen.has(key)){ S.macSeen.add(key); fresh.push(`${c.updatedByName || ''} 改了 ${v.name}`); }
+  }
+  if(!fresh.length) return;
+  if(!S.macToastDone){ S.macToastDone = true; const n = vList(cnt).filter(v => v.modifiedAfterConfirm).length; if(n) toast(`⚠ 有 ${n} 家確認後被修改`, 5000); }
+  else toast('⚠ 確認後修改：' + fresh.join('、'), 6000);
+}
+
+/* ================= 啟動 ================= */
+function showLogin(msg){
+  $('#nav').hidden = true; $('#whSel').hidden = true; $('#btnOut').hidden = true;
+  $('#app').innerHTML = `<div class="card"><div class="title">實際佔倉盤點</div><div class="mute">請用公司的 Google 帳號登入（跟 EZFUN Hub 同一個帳號）。</div>
+    ${msg ? `<div class="alert a-bad" style="margin-top:8px">${esc(msg)}</div>` : ''}<button class="btn" id="btnIn" style="margin-top:10px">Google 登入</button></div>`;
+  $('#btnIn').onclick = () => api.login().catch(e => showLogin(e.message));
+}
+function subscribeCounts(){
+  if(S.unsub) S.unsub();
+  S.counts = null; S.viewId = null; S.macToastDone = false;
+  S.unsub = api.watchCounts(S.wh, list => { S.counts = list; detectMac(); render(); }, e => toast('讀取盤點失敗：' + e.message, 6000));
+}
+function fillWhSel(){
+  const sel = $('#whSel'), opts = S.warehouses.slice().sort((a, b) => (a.order ?? 999) - (b.order ?? 999)).map(w => [w.id, w.name]);
+  if(S.me.admin) opts.push([TEST_WH, '🧪 測試倉']);
+  sel.innerHTML = opts.map(([id, nm]) => `<option value="${esc(id)}" ${id === S.wh ? 'selected' : ''}>${esc(nm)}</option>`).join('');
+  sel.hidden = false;
+  sel.onchange = () => { S.wh = sel.value; localStorage.setItem('sc_wh', S.wh); S.view = 'home'; subscribeCounts(); render(); };
+}
+api.onAuth(async user => {
+  if(!user){ S.me = null; return showLogin(); }
+  try{
+    const p = await api.profile(user);
+    if(!p.ok){
+      $('#app').innerHTML = `<div class="card"><div class="title">沒有使用權限</div><div>${esc(p.email || user.email)} 不在 EZFUN Hub 的使用者名單上。</div>
+        <div class="mute" style="margin-top:6px">請先到 EZFUN Hub 申請權限，管理員開通後再回來。</div><button class="btn ghost" id="btnOut2" style="margin-top:10px">換帳號登入</button></div>`;
+      $('#btnOut2').onclick = () => api.logout();
+      return;
+    }
+    S.me = {email: p.email, name: p.name, admin: p.admin};
+    $('#btnOut').hidden = false; $('#btnOut').onclick = async () => { if(await confirmBox('要登出嗎？', '登出')) api.logout(); };
+    [S.customers, S.warehouses] = await Promise.all([api.customers(), api.warehouses()]);
+    const saved = localStorage.getItem('sc_wh');
+    S.wh = saved && (S.warehouses.some(w => w.id === saved) || (saved === TEST_WH && S.me.admin)) ? saved : defaultWh();
+    fillWhSel();
+    api.watchSettings(d => { S.settingsLoaded = true; S.settingsExists = !!d; S.settings = d ? {...clone(DEFAULTS), ...d} : clone(DEFAULTS); render(); }, e => toast('讀取設定失敗：' + e.message, 6000));
+    subscribeCounts();
+  }catch(e){ console.error(e); showLogin('載入失敗：' + e.message); }
+});
+</script>
+</body>
+</html>
