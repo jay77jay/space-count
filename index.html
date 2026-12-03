@@ -23,7 +23,8 @@ header h1{margin:0;font-size:17px;font-weight:900;flex:1;min-width:0;white-space
 header select{background:#2c3a47;border:1px solid #5f7488;color:#fff;border-radius:8px;padding:4px 6px;font-size:14px}
 header button{background:transparent;border:1px solid #5f7488;color:#fff;border-radius:8px;padding:4px 9px;font-size:13px;cursor:pointer}
 #ver{font-size:11px;opacity:.6}
-#netbar{position:sticky;top:48px;z-index:19;font-size:14px;padding:6px 12px;text-align:center}
+/* 同步提示浮在畫面上，不佔版面（v2：原本會把整頁推下去再拉回來） */
+#netbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:40;font-size:13px;padding:5px 14px;border-radius:999px;text-align:center;max-width:94vw;box-shadow:0 2px 8px rgba(0,0,0,.18);pointer-events:none}
 #netbar.off{background:var(--bad);color:#fff}
 #netbar.pend{background:var(--warn-bg);color:var(--warn)}
 main{max-width:760px;margin:0 auto;padding:12px}
@@ -48,14 +49,16 @@ main{max-width:760px;margin:0 auto;padding:12px}
 .vlist .no{font-size:13px;color:var(--mute);min-width:26px;text-align:right}
 .vlist .nm{flex:1;font-weight:700;min-width:0}
 .vlist .sub{font-size:12px;color:var(--mute);font-weight:400}
-.cell{display:flex;align-items:center;gap:8px;padding:12px 0;border-bottom:1px solid #e6eaee}
+.cell{display:flex;align-items:center;gap:6px;padding:10px 0;border-bottom:1px solid #e6eaee}
 .cell:last-child{border-bottom:0}
 .cell .lbl{flex:1;min-width:0}
-.cell .lbl b{display:block;font-size:17px}
-.num{min-width:64px;height:52px;border-radius:12px;border:2px solid var(--steel);background:#fff;font-size:24px;font-weight:900;cursor:pointer;padding:0 8px}
-.num.blank{border-style:dashed;color:#aab4bd;font-size:16px;font-weight:400}
-.pm{width:52px;height:52px;border-radius:12px;border:0;background:var(--steel);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
-.pm.half{background:#6b8399;font-size:17px}
+.cell .lbl b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cell .meta{font-size:12px;color:#8795a1;height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.num{min-width:54px;height:48px;border-radius:12px;border:2px solid var(--steel);background:#fff;font-size:24px;font-weight:900;cursor:pointer;padding:0 8px}
+.num.blank{border-style:dashed;color:#aab4bd;font-size:15px;font-weight:400}
+.pm{width:44px;height:48px;flex:none;border-radius:12px;border:0;background:var(--steel);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
+.pm.half{background:#6b8399;font-size:15px}
+.vsep{font-size:13px;color:var(--mute);margin:14px 2px 6px;font-weight:700}
 .pm:disabled,.num:disabled{opacity:.4}
 .last{color:#8795a1;font-size:13px}
 table{border-collapse:collapse;width:100%}
@@ -105,7 +108,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-03-2';
+const VERSION = '2026-12-03-3';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -327,8 +330,13 @@ const who = () => ({by: S.me.email, byName: S.me.name, at: Date.now()});
 function showNet(){
   const b = $('#netbar');
   if(!navigator.onLine){ b.className = 'off'; b.textContent = '離線中' + (S.pending ? `，${S.pending} 筆待同步` : '') + (S.persistFail ? '（離線存檔未開啟，請不要關閉這頁）' : '，連線後會自動送出'); b.hidden = false; }
-  else if(S.pending){ b.className = 'pend'; b.textContent = `同步中… ${S.pending} 筆`; b.hidden = false; }
-  else b.hidden = true;
+  // 正常存檔一下就好，不閃提示；超過 2 秒還沒存完才顯示
+  else if(S.pending){
+    if(!showNet.since) showNet.since = Date.now();
+    if(Date.now() - showNet.since > 2000){ b.className = 'pend'; b.textContent = `同步中… ${S.pending} 筆`; b.hidden = false; }
+    else { clearTimeout(showNet.t); showNet.t = setTimeout(showNet, 2100); }
+  }
+  else { showNet.since = 0; b.hidden = true; }
 }
 addEventListener('online', showNet); addEventListener('offline', showNet);
 
@@ -584,6 +592,64 @@ async function applySeed(){
   S.seedResult = res; render();
 }
 
+/* ================= 匯入過去盤點（紙本整理成 JSON） =================
+   格式：[{ wh:'汐止倉'(倉名或ID，可省略=目前的倉), startDate:'2026-11-03', note:'',
+            vendors:[{ name:'客戶名稱', order:3, counts:{ pallet_goods:2, '白色貨架 小':3, ... }, final:{ goods:3, pack:0 }(可省略=用建議值), note:'' }] }] */
+function planImport(text){
+  let data; try{ data = JSON.parse(text); }catch(e){ throw new Error('匯入檔不是正確的 JSON：' + e.message); }
+  if(!Array.isArray(data)) data = [data];
+  const live = S.settings || DEFAULTS, norm = s => String(s || '').toLowerCase().replace(/股份有限公司|有限公司|[\s()（）]/g, '');
+  const typeKey = k => live.types[k] ? k : (Object.entries(live.types).find(([, t]) => norm(t.name) === norm(k)) || [])[0];
+  return data.map(d => {
+    const wh = !d.wh ? S.wh : (S.warehouses.find(w => w.id === d.wh || w.name === d.wh) || {}).id;
+    const errs = [], vendors = {};
+    if(!wh) errs.push(`找不到倉庫「${d.wh}」`);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(d.startDate || '')) errs.push(`日期格式不對：${d.startDate}`);
+    for(const v of d.vendors || []){
+      const pool = S.customers.filter(c => matchWh(c.wh, wh)), exact = S.customers.filter(c => norm(c.name) === norm(v.name));
+      let m = exact.length ? exact : pool.filter(c => norm(c.name).includes(norm(v.name)) || norm(v.name).includes(norm(c.name)));
+      if(m.length !== 1){ errs.push(`${v.name}：${m.length ? '對到多個客戶' : '找不到客戶'}`); continue; }
+      const cid = m[0].id, counts = {};
+      for(const [k, n] of Object.entries(v.counts || {})){
+        const tk = typeKey(k);
+        if(!tk){ errs.push(`${v.name}：不認得位置「${k}」`); continue; }
+        if(!Calc.validHalf(n)){ errs.push(`${v.name}／${k}：數量 ${n} 不正確`); continue; }
+        counts[tk] = {counted: +n, confirmed: +n};
+      }
+      const order = isNum(v.order) ? +v.order : (((live.vendors || {})[cid] || {}).order ?? 999);
+      vendors[cid] = {name: m[0].name, order, status: 'confirmed', counts, srcFinal: v.final || {}, note: v.note || ''};
+    }
+    return {wh, startDate: d.startDate, note: d.note || '', vendors, errs};
+  });
+}
+async function importHistory(text){
+  let plans; try{ plans = planImport(text); }catch(e){ return toast(e.message, 6000); }
+  const bad = plans.filter(p => p.errs.length);
+  if(bad.length) return sheet(`<div class="title">匯入檔有問題，沒有匯入任何資料</div><div class="msg" style="font-size:14px">${bad.map(p => `${esc(p.startDate)}：\n・${p.errs.map(esc).join('\n・')}`).join('\n\n')}</div>
+    <button class="btn small" data-x="ok">知道了</button>`, (el, done) => el.querySelector('[data-x]').onclick = () => done());
+  const live = S.settings || DEFAULTS, w = who(), results = [];
+  if(!await confirmBox(`要匯入 ${plans.length} 次盤點嗎？\n${plans.map(p => `${whName(p.wh)} ${p.startDate}：${Object.keys(p.vendors).length} 家`).join('\n')}`, '匯入')) return;
+  for(const p of plans){
+    const id = `${p.wh}_${p.startDate}`;
+    if(await api.exists(id)){ results.push(`${p.startDate} 已有紀錄，略過`); continue; }
+    const snap = {types: clone(live.types), groups: clone(live.groups), vendors: {}, processNames: {}, diffThreshold: live.diffThreshold ?? 1};
+    for(const cid of Object.keys(p.vendors)){ const lv = (live.vendors || {})[cid] || {}; snap.vendors[cid] = {overrides: clone(lv.overrides || {}), processMap: clone(lv.processMap || {})}; }
+    const cfg = {...live, types: snap.types, groups: snap.groups, vendors: snap.vendors}, vendors = {};
+    for(const [cid, v] of Object.entries(p.vendors)){
+      const final = {};
+      for(const g of Calc.groups(cfg)){
+        const calc = Calc.calc(cfg, v, cid, g.k), sug = Calc.suggest(calc), src = v.srcFinal[g.k], val = isNum(src) ? +src : sug;
+        final[g.k] = {calc, suggested: sug, value: val, adjusted: val !== sug, note: val !== sug ? (v.note || '紙本數字') : '', ...(val !== sug ? {suggestedAtSet: sug} : {})};
+      }
+      vendors[cid] = {name: v.name, order: v.order, status: 'confirmed', counts: v.counts, final, confirmedBy: w.by, confirmedByName: w.byName + '（紙本匯入）', confirmedAt: w.at};
+    }
+    await api.createCount(id, {wh: p.wh, whName: whName(p.wh), startDate: p.startDate, status: 'locked', imported: true, createdBy: w.by, createdByName: w.byName, createdAt: w.at,
+      lockedBy: w.by, lockedByName: w.byName + '（紙本匯入）', lockedAt: w.at, settingsSnapshot: snap, vendors, log: [{action: 'import', note: p.note || '紙本匯入', ...w}]});
+    results.push(`${p.startDate} 已匯入 ${Object.keys(vendors).length} 家`);
+  }
+  toast(results.join('\n'), 6000);
+}
+
 /* ================= 匯出 ================= */
 function exportXlsx(cnt){
   const cfg = cfgFor(cnt), types = Calc.types(cfg), groups = Calc.groups(cfg), a = [], b = [], c = [];
@@ -664,11 +730,16 @@ function vHome(cnt){
         <button class="btn small" data-act="start">開始盤點</button></div></div>` : '<div class="card mute">等 Jay 開始本次盤點後，這裡會出現廠商清單。</div>'}`;
   }
   const locked = cnt.status === 'locked';
-  return headCard(cnt) + macBanner(cnt) + `<div class="vlist">` + vList(cnt).map(v => {
+  // 已點完（含已確認）的排到後面（v2）
+  const isDone = v => v.status === 'done' || v.status === 'confirmed';
+  const btn = v => {
     const cells = Object.values(v.counts || {}), lastU = cells.filter(c => c.updatedAt).sort((a, b) => b.updatedAt - a.updatedAt)[0];
     return `<button data-act="vendor" data-cid="${esc(v.cid)}"><span class="no">${isNum(v.order) && v.order < 999 ? v.order : ''}</span>
       <span class="nm">${esc(v.name)}${v.status === 'counting' && lastU ? `<div class="sub">${esc(lastU.updatedByName || '')} ${fmtTime(lastU.updatedAt)}</div>` : ''}</span>${stChip(v)}</button>`;
-  }).join('') + `</div>` + (S.me.admin ? `<div class="row">${locked ? '' : '<button class="btn small ghost" data-act="go" data-v="members">加入／移除廠商</button>'}
+  };
+  const vs = vList(cnt), todo = vs.filter(v => !isDone(v)), fin = vs.filter(isDone);
+  return headCard(cnt) + macBanner(cnt) + `<div class="vlist">` + todo.map(btn).join('') +
+    (fin.length ? `<div class="vsep">已點完（${fin.length}）</div>` + fin.map(btn).join('') : '') + `</div>` + (S.me.admin ? `<div class="row">${locked ? '' : '<button class="btn small ghost" data-act="go" data-v="members">加入／移除廠商</button>'}
     <button class="btn small ghost" data-act="go" data-v="log">操作紀錄</button><button class="btn small ghost" data-act="export">匯出 Excel</button><button class="btn small ghost" data-act="qr">QR code</button></div>` : '');
 }
 function vVendor(cnt, vRaw){
@@ -676,8 +747,10 @@ function vVendor(cnt, vRaw){
   const edit = canEditCounts(cnt, v), st = stOf(v), unlockedConfirmed = edit && (v.status === 'confirmed');
   const rows = Calc.types(cfg).map(t => {
     const cell = (v.counts || {})[t.k] || {}, val = isNum(cell.counted) ? +cell.counted : null, last = pv ? Calc.eff((pv.counts || {})[t.k]) : null, u = Calc.unit(cfg, v.cid, t.k);
-    return `<div class="cell"><div class="lbl"><b>${esc(t.name)}</b><span class="mute">${u !== 1 ? `1 個 = ${fmtN(u)} 單位・` : ''}</span>${last !== null ? `<span class="last">上次 ${fmtN(last)}</span>` : ''}
-      ${cell.updatedAt ? `<div class="mute">${esc(cell.updatedByName || '')} ${fmtTime(cell.updatedAt)}${cell.changedAfterConfirm ? '・<span style="color:var(--warn)">確認後修改</span>' : ''}</div>` : ''}</div>
+    // 資訊行固定一行高（v2：原本第一次點數會多出一行，把下面的列往下推）
+    const meta = [last !== null ? `上次 ${fmtN(last)}` : '', u !== 1 ? `×${fmtN(u)}` : '',
+      cell.updatedAt ? `${esc(cell.updatedByName || '')} ${fmtTime(cell.updatedAt).split(' ')[1]}` : '', cell.changedAfterConfirm ? '<span style="color:var(--warn)">確認後修改</span>' : ''].filter(Boolean).join('・');
+    return `<div class="cell"><div class="lbl"><b>${esc(t.name)}</b><div class="meta">${meta || '&nbsp;'}</div></div>
       <button class="pm" data-act="inc" data-k="${t.k}" data-d="-1" ${edit ? '' : 'disabled'}>－</button>
       <button class="num ${val === null ? 'blank' : ''}" data-act="type" data-k="${t.k}" ${edit ? '' : 'disabled'}>${val === null ? '未點' : fmtN(val)}</button>
       <button class="pm" data-act="inc" data-k="${t.k}" data-d="1" ${edit ? '' : 'disabled'}>＋</button>
@@ -761,7 +834,7 @@ function vHistory(){
   }).join('') + '</div>';
 }
 function vLog(cnt){
-  const A = {start: '開始盤點', lock: '鎖定', unlock: '解鎖', 'add-vendor': '加入廠商', 'remove-vendor': '移除廠商', 'force-confirm': '強制確認', 'mac-accept': '確認後修改：採用新數字', 'mac-keep': '確認後修改：維持原確認值'};
+  const A = {start: '開始盤點', import: '紙本匯入', lock: '鎖定', unlock: '解鎖', 'add-vendor': '加入廠商', 'remove-vendor': '移除廠商', 'force-confirm': '強制確認', 'mac-accept': '確認後修改：採用新數字', 'mac-keep': '確認後修改：維持原確認值'};
   const list = (cnt.log || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0));
   return `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-v="home">‹ 返回</button></div><div class="card"><div class="title">操作紀錄</div><div class="loglist">` +
     (list.map(l => `<div><b>${esc(A[l.action] || l.action)}</b>${l.name ? ` ${esc(l.name)}` : ''}　<span class="mute">${esc(l.byName || l.by || '')} ${fmtTime(l.at)}</span>${l.note ? `<div class="mute">${esc(l.note)}</div>` : ''}</div>`).join('') || '<div class="mute">沒有紀錄</div>') + '</div></div>';
@@ -802,6 +875,9 @@ function vSettings(){
       <td>${esc(c.name)}${v.enabled ? `<details data-cid="${esc(c.id)}"><summary>換算覆寫、工序對應${Object.values(v.overrides || {}).some(isNum) ? '（有覆寫）' : ''}</summary>
         <table>${ts.map(t => `<tr><td>${esc(t.name)}</td><td style="width:80px"><input type="number" step="0.05" placeholder="${esc(t.unit)}" data-vset="overrides.${t.k}" data-cid="${esc(c.id)}" value="${esc(((v.overrides || {})[t.k]) ?? '')}"></td></tr>`).join('')}
         ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)} 工序</td><td>${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table></details>` : ''}</td></tr>`; }).join('')}</table></div>
+    <div class="card"><div class="title">匯入過去盤點（紙本）</div>
+    <div class="mute">選擇 Claude 從紙本整理好的匯入檔（.json）。匯入的盤點直接是「已鎖定」，會被當作「上次」比對；同一天已有紀錄的會略過，不會覆蓋。</div>
+    <div class="row" style="margin-top:8px"><input type="file" id="impFile" accept=".json,application/json"><button class="btn small sec" data-act="import">匯入</button></div></div>
     <div class="card"><div class="title">其他</div><div class="row"><button class="btn small ghost" data-act="qr">QR code</button><span class="mute">登入：${esc(S.me.name)}（管理員）</span></div></div>`;
 }
 function procSelect(cid, g, pid){
@@ -867,6 +943,11 @@ document.addEventListener('click', async e => {
     else if(a === 'save-settings') await saveSettingsForm();
     else if(a === 'seed') await applySeed();
     else if(a === 'load-proc'){ await getProcs(cid); render(); }
+    else if(a === 'import'){
+      const f = ($('#impFile') || {}).files && $('#impFile').files[0];
+      if(!f) return toast('請先選擇匯入檔');
+      await importHistory(await f.text());
+    }
   }catch(err){ console.error(err); toast('發生錯誤：' + err.message, 5000); }
 });
 document.addEventListener('input', e => { if(e.target.dataset.set !== undefined){ S.dirty = true; const m = document.querySelector('.set .mute.grow'); if(m) m.textContent = '有未儲存的修改'; } });
