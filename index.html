@@ -108,7 +108,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-16-4';
+const VERSION = '2026-12-16-5';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -1071,8 +1071,8 @@ function vSettings(){
         <table style="margin-top:6px;background:#f7f9fb"><tr><td colspan="2"><b>換算覆寫</b><div class="mute">這家的某個位置 1 格算幾單位，跟預設不同才填；空白＝用預設（灰字）。</div></td></tr>${ts.map(t => `<tr><td>${esc(t.name)}</td><td style="width:80px"><input type="number" step="0.05" placeholder="${esc(t.unit)}" data-vset="overrides.${t.k}" data-cid="${esc(c.id)}" value="${esc(((v.overrides || {})[t.k]) ?? '')}"></td></tr>`).join('')}
         </table><table style="margin-top:6px;background:#f7f9fb"><tr><td colspan="2"><b>ERP 工序對應</b><div class="mute">回填清單會在數字下面顯示這個工序名稱，提醒你填到 ERP 的哪一項。只是提示，不影響計算；選「不對應」也可以。</div></td></tr>
         ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)}</td><td style="width:60%">${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table>${invSettings(st, c.id, v)}</details>` : ''}</td></tr>`; }).join('')}</table>
-    ${projC.length ? `<details style="margin-top:10px"><summary><b>專案（${projC.length}）</b>：不用勾選，到「月結算」填到貨單位</summary><table>${projC.map(c => `<tr><td>${hideBtn(c, true)}${esc(c.name)}</td></tr>`).join('')}</table></details>` : ''}
-    ${hiddenC.length ? `<details style="margin-top:10px"><summary><b>已不在（${hiddenC.length}）</b></summary><table>${hiddenC.map(c => `<tr><td>${hideBtn(c, false)}${esc(c.name)}</td></tr>`).join('')}</table></details>` : ''}</div>
+    ${projC.length ? `<details data-sec="proj" ${(S.openSec || {}).proj ? 'open' : ''} style="margin-top:10px"><summary><b>專案（${projC.length}）</b>：不用勾選，到「月結算」填到貨單位</summary><table>${projC.map(c => `<tr><td>${hideBtn(c, true)}${esc(c.name)}</td></tr>`).join('')}</table></details>` : ''}
+    ${hiddenC.length ? `<details data-sec="hidden" ${(S.openSec || {}).hidden ? 'open' : ''} style="margin-top:10px"><summary><b>已不在（${hiddenC.length}）</b></summary><table>${hiddenC.map(c => `<tr><td>${hideBtn(c, false)}${esc(c.name)}</td></tr>`).join('')}</table></details>` : ''}</div>
     <div class="card"><div class="title">匯入過去盤點（紙本）</div>
     <div class="mute">選擇 Claude 從紙本整理好的匯入檔（.json）。匯入的盤點直接是「已鎖定」，會被當作「上次」比對；同一天已有紀錄的會略過，不會覆蓋。</div>
     <div class="row" style="margin-top:8px"><input type="file" id="impFile" accept=".json,application/json"><button class="btn small sec" data-act="import">匯入</button></div></div>
@@ -1421,6 +1421,8 @@ function showQR(){
 }
 
 /* ================= 事件 ================= */
+// 設定頁的「專案」「已不在」折疊區：重繪後維持展開／收合
+document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.sec; if(k) (S.openSec = S.openSec || {})[k] = e.target.open; }, true);
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if(!b || b.disabled) return;
   const a = b.dataset.act, cnt = viewCount(), cid = b.dataset.cid;
