@@ -108,7 +108,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-16-3';
+const VERSION = '2026-12-16-4';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -337,6 +337,8 @@ const INV_METHODS = {
 };
 // 專案（例如 偲特沃斯專案-XXX）：不現場點，只收到貨那個月的到貨單位，在月結算填
 const isProj = c => /專案/.test((c && c.name) || '');
+// 「已不在」：收起來時記下名稱；ERP 改名（例如沿用舊專案改成新專案）就自動移回來
+const isHidden = (c, v) => !!(v && v.hidden) && (!v.hiddenName || v.hiddenName === c.name);
 const invName = m => m === 'proj' ? '專案：只收到貨那個月的單位' : INV_METHODS[m].name;
 const PROJ_INV = {method: 'proj', group: 'goods', all: true, round: 'd1'};
 const ROUND_NAME = {d1: '四捨五入到 1 位小數', ceil: '無條件進位成整數'};
@@ -1044,8 +1046,8 @@ function vSettings(){
   });
   // 「已不在」收到最下面；名稱有「專案」的另外列（在月結算填到貨單位，不用勾）
   const vOf = c => (st.vendors || {})[c.id] || {};
-  const hiddenC = custsAll.filter(c => vOf(c).hidden), projC = custsAll.filter(c => !vOf(c).hidden && isProj(c) && !vOf(c).enabled);
-  const custs = custsAll.filter(c => !vOf(c).hidden && !projC.includes(c));
+  const hiddenC = custsAll.filter(c => isHidden(c, vOf(c))), projC = custsAll.filter(c => !isHidden(c, vOf(c)) && isProj(c) && !vOf(c).enabled);
+  const custs = custsAll.filter(c => !isHidden(c, vOf(c)) && !projC.includes(c));
   const hideBtn = (c, on) => `<button class="btn small ghost" style="padding:2px 8px;font-size:12px;float:right" data-act="v-hide" data-cid="${esc(c.id)}" data-on="${on ? 1 : 0}">${on ? '已不在' : '移回來'}</button>`;
   const ts = Calc.types(st);
   const seed = S.seedResult ? `<div class="alert a-info">${S.seedResult.map(r => `${r.no}.${esc(r.nm)}：${r.m.length === 1 ? '✓ ' + esc(r.m[0].name) : r.m.length ? '⚠ 對到多個（' + r.m.map(m => esc(m.name)).join('、') + '），請手動勾選' : '✗ 找不到，請手動勾選'}`).join('<br>')}</div>` : '';
@@ -1062,7 +1064,7 @@ function vSettings(){
     <div class="card set"><div class="title">${esc(whName(realWh))} 的廠商</div>
     <div class="mute">名稱讀「客戶主檔」。勾選＝列入盤點；排序可以沿用紙本編號。換算覆寫空白＝用預設。</div>
     <div class="row" style="margin:8px 0"><button class="btn small sec" data-act="seed">貼上紙本名單自動對應</button></div>${seed}
-    <div class="mute">廠商已經不在了，按名字右邊的「已不在」收到最下面（ERP 客戶主檔不受影響，隨時可以移回來）。</div>
+    <div class="mute">廠商已經不在了，按名字右邊的「已不在」收到最下面（ERP 客戶主檔不受影響，隨時可以移回來）。之後 ERP 改了名稱，會自動移回來。</div>
     <table><tr><th>啟用</th><th>排序</th><th>廠商</th></tr>${custs.map(c => { const v = (st.vendors || {})[c.id] || {};
       return `<tr><td><input type="checkbox" data-vset="enabled" data-cid="${esc(c.id)}" ${v.enabled ? 'checked' : ''}></td><td style="width:60px"><input type="number" data-vset="order" data-cid="${esc(c.id)}" value="${esc(v.order ?? '')}"></td>
       <td>${hideBtn(c, true)}${esc(c.name)}${v.enabled ? `<details data-cid="${esc(c.id)}" ${S.openCid === c.id ? 'open' : ''}><summary>換算覆寫、工序對應、庫存計算${Object.values(v.overrides || {}).some(isNum) ? '（有覆寫）' : ''}${Calc.invOf(st, c.id) ? `（庫存計算：${esc(((st.groups || {})[Calc.invOf(st, c.id).group] || {}).name || '')}）` : ''}</summary>
@@ -1233,7 +1235,7 @@ function projResults(md){
 // 這個倉的專案（名稱有「專案」、沒有收到「已不在」）
 function projVendors(){
   const real = S.wh === TEST_WH ? defaultWh() : S.wh, vs = (S.settings || DEFAULTS).vendors || {};
-  return S.customers.filter(c => isProj(c) && !(vs[c.id] || {}).hidden && (matchWh(c.wh, real) || (vs[c.id] || {}).wh === real)).sort((a, b) => a.name.localeCompare(b.name));
+  return S.customers.filter(c => isProj(c) && !isHidden(c, vs[c.id]) && (matchWh(c.wh, real) || (vs[c.id] || {}).wh === real)).sort((a, b) => a.name.localeCompare(b.name));
 }
 async function projAdd(cid){
   const month = S.month, md = monthDoc(month);
@@ -1469,7 +1471,7 @@ document.addEventListener('click', async e => {
     else if(a === 'm-final') await mSetFinal(cid);
     else if(a === 'm-note') await mSetNote(cid);
     else if(a === 'm-lock') await mLock();
-    else if(a === 'v-hide'){ const on = b.dataset.on === '1'; S.openCid = null; await setVendor(cid, on ? {hidden: true, enabled: false} : {hidden: DEL}); toast(on ? '已收到「已不在」' : '已移回來'); }
+    else if(a === 'v-hide'){ const on = b.dataset.on === '1'; S.openCid = null; await setVendor(cid, on ? {hidden: true, hiddenName: (custOf(cid) || {}).name || '', enabled: false} : {hidden: DEL, hiddenName: DEL}); toast(on ? '已收到「已不在」' : '已移回來'); }
     else if(a === 'p-add') await projAdd(cid);
     else if(a === 'p-del') await projDel(cid, b.dataset.id);
     else if(a === 'm-unlock') await mUnlock();
