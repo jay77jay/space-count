@@ -108,7 +108,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-16-1';
+const VERSION = '2026-12-16-2';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -1055,8 +1055,9 @@ function vSettings(){
     <table><tr><th>啟用</th><th>排序</th><th>廠商</th></tr>${custs.map(c => { const v = (st.vendors || {})[c.id] || {};
       return `<tr><td><input type="checkbox" data-vset="enabled" data-cid="${esc(c.id)}" ${v.enabled ? 'checked' : ''}></td><td style="width:60px"><input type="number" data-vset="order" data-cid="${esc(c.id)}" value="${esc(v.order ?? '')}"></td>
       <td>${esc(c.name)}${v.enabled ? `<details data-cid="${esc(c.id)}" ${S.openCid === c.id ? 'open' : ''}><summary>換算覆寫、工序對應、庫存計算${Object.values(v.overrides || {}).some(isNum) ? '（有覆寫）' : ''}${Calc.invOf(st, c.id) ? `（庫存計算：${esc(((st.groups || {})[Calc.invOf(st, c.id).group] || {}).name || '')}）` : ''}</summary>
-        <table>${ts.map(t => `<tr><td>${esc(t.name)}</td><td style="width:80px"><input type="number" step="0.05" placeholder="${esc(t.unit)}" data-vset="overrides.${t.k}" data-cid="${esc(c.id)}" value="${esc(((v.overrides || {})[t.k]) ?? '')}"></td></tr>`).join('')}
-        ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)} 工序</td><td>${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table>${invSettings(st, c.id, v)}</details>` : ''}</td></tr>`; }).join('')}</table></div>
+        <table style="margin-top:6px;background:#f7f9fb"><tr><td colspan="2"><b>換算覆寫</b><div class="mute">這家的某個位置 1 格算幾單位，跟預設不同才填；空白＝用預設（灰字）。</div></td></tr>${ts.map(t => `<tr><td>${esc(t.name)}</td><td style="width:80px"><input type="number" step="0.05" placeholder="${esc(t.unit)}" data-vset="overrides.${t.k}" data-cid="${esc(c.id)}" value="${esc(((v.overrides || {})[t.k]) ?? '')}"></td></tr>`).join('')}
+        </table><table style="margin-top:6px;background:#f7f9fb"><tr><td colspan="2"><b>ERP 工序對應</b><div class="mute">回填清單會在數字下面顯示這個工序名稱，提醒你填到 ERP 的哪一項。只是提示，不影響計算；選「不對應」也可以。</div></td></tr>
+        ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)}</td><td style="width:60%">${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table>${invSettings(st, c.id, v)}</details>` : ''}</td></tr>`; }).join('')}</table></div>
     <div class="card"><div class="title">匯入過去盤點（紙本）</div>
     <div class="mute">選擇 Claude 從紙本整理好的匯入檔（.json）。匯入的盤點直接是「已鎖定」，會被當作「上次」比對；同一天已有紀錄的會略過，不會覆蓋。</div>
     <div class="row" style="margin-top:8px"><input type="file" id="impFile" accept=".json,application/json"><button class="btn small sec" data-act="import">匯入</button></div></div>
@@ -1077,7 +1078,7 @@ function procSelect(cid, g, pid){
   const ps = S.procCache[cid];
   if(!ps) return `<button class="btn small ghost" data-act="load-proc" data-cid="${esc(cid)}">讀取工序</button>`;
   const st = ps.filter(p => p.category === '倉儲'), list = st.length ? st : ps;
-  return `<select data-vset="processMap.${g}" data-cid="${esc(cid)}"><option value="">（不對應）</option>${list.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
+  return `<select data-vset="processMap.${g}" data-cid="${esc(cid)}"><option value="">不對應</option>${list.map(p => `<option value="${esc(p.id)}" ${p.id === pid ? 'selected' : ''}>${esc(p.name)}</option>`).join('')}</select>`;
 }
 /* ================= 月結算：上傳 SG 庫存單 ================= */
 function downloadText(text, name){
