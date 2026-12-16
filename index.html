@@ -108,7 +108,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-07-1';
+const VERSION = '2026-12-16-1';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -709,7 +709,7 @@ async function unlockCount(cnt){
   const note = await askText('解鎖原因（選填）', '');
   if(note === undefined) return;
   await write(cnt.id, {status: 'counting', log: UNION({action: 'unlock', note, ...who()})});
-  S.viewId = null; toast('已解鎖'); render();
+  S.viewId = null; S.fromHistory = false; toast('已解鎖'); render();
 }
 
 /* ================= 動作：開始盤點、增減廠商 ================= */
@@ -724,7 +724,7 @@ async function startCount(date){
   vs.forEach(v => vendors[v.cid] = {name: v.name, order: v.order, status: 'none'});
   await api.createCount(id, {wh: S.wh, whName: whName(S.wh), startDate: date, status: 'counting', createdBy: w.by, createdByName: w.byName, createdAt: w.at,
     vendors, invGroups: liveInvGroups(), log: [{action: 'start', note: `${vs.length} 家`, ...w}]});
-  S.viewId = null; S.view = 'home'; toast('已開始盤點'); render();
+  S.viewId = null; S.fromHistory = false; S.view = 'home'; toast('已開始盤點'); render();
 }
 async function toggleVendorInCount(cnt, cid, on){
   const w = who(), name = (custOf(cid) || {}).name || (cnt.vendors[cid] || {}).name || cid, cur = cnt.vendors[cid];
@@ -873,19 +873,20 @@ function render(){
   renderNav(); showNet();
 }
 function renderNav(){
-  const n = $('#nav'), cur = S.view === 'vendor' ? 'home' : S.view;
+  const n = $('#nav'), cur = S.fromHistory && ['home', 'vendor', 'confirm', 'fill', 'log'].includes(S.view) ? 'history' : S.view === 'vendor' ? 'home' : S.view;
   const items = [['home', '▦', '盤點']];
   if(S.me.admin) items.push(['confirm', '✓', '確認']);
   items.push(['fill', '⧉', '回填清單'], ['month', '▤', '月結算'], ['history', '⟲', '歷史']);
   if(S.me.admin) items.push(['settings', '⚙', '設定']);
-  n.innerHTML = items.map(([k, i, t]) => `<button data-act="go" data-v="${k}" class="${cur === k ? 'on' : ''}"><b>${i}</b>${t}</button>`).join('');
+  n.innerHTML = items.map(([k, i, t]) => `<button data-act="go" data-nav="1" data-v="${k}" class="${cur === k ? 'on' : ''}"><b>${i}</b>${t}</button>`).join('');
   n.hidden = false;
 }
 function headCard(cnt){
   const vs = vList(cnt), done = vs.filter(v => v.status === 'done' || v.status === 'confirmed').length, conf = vs.filter(v => v.status === 'confirmed').length;
   const viewing = S.viewId && (active() ? active().id !== cnt.id : (latest() || {}).id !== cnt.id);
   return `<div class="card">
-    ${viewing ? `<div class="alert a-info">正在看過去的盤點（唯讀）。<button class="btn small ghost" data-act="back-active">回到目前</button></div>` : ''}
+    ${S.fromHistory ? `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-nav="1" data-v="history">‹ 返回歷史</button>${viewing && active() ? '<button class="btn small ghost" data-act="back-active">回到目前的盤點</button>' : ''}</div>` : ''}
+    ${viewing ? `<div class="alert a-info">正在看過去的盤點（唯讀）。${S.fromHistory ? '' : '<button class="btn small ghost" data-act="back-active">回到目前</button>'}</div>` : ''}
     <div class="row"><div class="grow"><div class="title">${esc(whName(cnt.wh))} ${esc(cnt.startDate)} 盤點</div>
     <div class="mute">${cnt.firstCountAt ? `點數時間 ${fmtTime(cnt.firstCountAt)} ～ ${fmtTime(cnt.lastCountAt)}` : '還沒有人開始點'}${cnt.status === 'locked' ? `・${esc(cnt.lockedByName || '')} ${fmtTime(cnt.lockedAt)} 鎖定` : ''}</div></div>
     <span class="chip ${cnt.status === 'locked' ? 'c-locked' : 'c-counting'}">${cnt.status === 'locked' ? '已鎖定' : '盤點中'}</span></div>
@@ -1350,10 +1351,10 @@ document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if(!b || b.disabled) return;
   const a = b.dataset.act, cnt = viewCount(), cid = b.dataset.cid;
   try{
-    if(a === 'go'){ S.view = b.dataset.v; if(S.view !== 'settings') S.dirty = false; if(S.view === 'home' && cnt) Object.keys(S.unlocked).forEach(k => k.startsWith(cnt.id) && delete S.unlocked[k]); render(); scrollTo(0, 0); }
+    if(a === 'go'){ if(b.dataset.nav){ S.viewId = null; S.fromHistory = false; } S.view = b.dataset.v; if(S.view !== 'settings') S.dirty = false; if(S.view === 'home' && cnt) Object.keys(S.unlocked).forEach(k => k.startsWith(cnt.id) && delete S.unlocked[k]); render(); scrollTo(0, 0); }
     else if(a === 'vendor'){ S.cid = cid; S.view = 'vendor'; render(); scrollTo(0, 0); }
-    else if(a === 'open'){ S.viewId = b.dataset.id; S.view = 'home'; render(); scrollTo(0, 0); }
-    else if(a === 'back-active'){ S.viewId = null; S.view = 'home'; render(); }
+    else if(a === 'open'){ S.viewId = b.dataset.id; S.fromHistory = true; S.view = 'home'; render(); scrollTo(0, 0); }
+    else if(a === 'back-active'){ S.viewId = null; S.fromHistory = false; S.view = 'home'; render(); }
     else if(a === 'start') await startCount(($('#startDate') || {}).value || getTodayTW());
     else if(a === 'inc'){
       const v = cnt.vendors[S.cid], cell = (v.counts || {})[b.dataset.k] || {}, cur = isNum(cell.counted) ? +cell.counted : null, d = +b.dataset.d;
@@ -1473,7 +1474,7 @@ function showLogin(msg){
 }
 function subscribeCounts(){
   if(S.unsub) S.unsub();
-  S.counts = null; S.viewId = null; S.macToastDone = false;
+  S.counts = null; S.viewId = null; S.fromHistory = false; S.macToastDone = false;
   S.unsub = api.watchCounts(S.wh, list => { S.counts = list; detectMac(); render(); }, e => toast('讀取盤點失敗：' + e.message, 6000));
   if(S.unsubInv) S.unsubInv(); if(S.unsubM) S.unsubM();
   S.inv = null; S.monthly = null; S.invPreview = null;
