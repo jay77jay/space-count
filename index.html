@@ -108,7 +108,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-16-2';
+const VERSION = '2026-12-16-3';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -224,6 +224,7 @@ function demoApi(){
   const wh = [{id: 'WXZ', name: '汐止倉', order: 1}, {id: 'WNJ', name: '南京倉', order: 2}];
   const cust = DEMO_NAMES.map((nm, i) => ({id: 'c' + (i + 3), name: nm + (i % 4 === 1 ? '股份有限公司' : ''), wh: 'WXZ'}));
   cust.push({id: 'cx1', name: '南京客戶', wh: 'WNJ'});
+  cust.push({id: 'cp1', name: '本家專案-測試甲', wh: 'WXZ'}, {id: 'cp2', name: '本家專案-測試乙', wh: 'WXZ'});
   const procs = {c7: [{id: 'p1', name: '倉儲費(商品)', category: '倉儲'}, {id: 'p2', name: '倉儲費(包材)', category: '倉儲'}, {id: 'p3', name: '出貨處理', category: '服務費'}]};
   const settings = clone(DEFAULTS);
   cust.slice(0, 6).forEach(c => settings.vendors[c.id] = {enabled: true, order: +c.id.slice(1), wh: 'WXZ', overrides: {}, processMap: {}});
@@ -334,6 +335,10 @@ const INV_METHODS = {
   weekDiv: {name: '每週庫存 ÷ 係數，取平均', round: 'd1', div: true},
   weekSku: {name: '每週用佔倉工具換算表，取平均', round: 'ceil', div: false},
 };
+// 專案（例如 偲特沃斯專案-XXX）：不現場點，只收到貨那個月的到貨單位，在月結算填
+const isProj = c => /專案/.test((c && c.name) || '');
+const invName = m => m === 'proj' ? '專案：只收到貨那個月的單位' : INV_METHODS[m].name;
+const PROJ_INV = {method: 'proj', group: 'goods', all: true, round: 'd1'};
 const ROUND_NAME = {d1: '四捨五入到 1 位小數', ceil: '無條件進位成整數'};
 const r6 = x => Math.round(x * 1e6) / 1e6;
 const Inv = {
@@ -1033,10 +1038,15 @@ function vMembers(cnt){
 function vSettings(){
   const st = S.settings || DEFAULTS, types = Object.entries(st.types || {}).sort((a, b) => (a[1].order ?? 99) - (b[1].order ?? 99)), groups = Object.entries(st.groups || {});
   const realWh = S.wh === TEST_WH ? defaultWh() : S.wh;
-  const custs = S.customers.filter(c => matchWh(c.wh, realWh) || ((st.vendors || {})[c.id] || {}).wh === realWh).sort((a, b) => {
+  const custsAll = S.customers.filter(c => matchWh(c.wh, realWh) || ((st.vendors || {})[c.id] || {}).wh === realWh).sort((a, b) => {
     const va = (st.vendors || {})[a.id] || {}, vb = (st.vendors || {})[b.id] || {};
     return (vb.enabled ? 1 : 0) - (va.enabled ? 1 : 0) || (va.order ?? 999) - (vb.order ?? 999) || a.name.localeCompare(b.name);
   });
+  // 「已不在」收到最下面；名稱有「專案」的另外列（在月結算填到貨單位，不用勾）
+  const vOf = c => (st.vendors || {})[c.id] || {};
+  const hiddenC = custsAll.filter(c => vOf(c).hidden), projC = custsAll.filter(c => !vOf(c).hidden && isProj(c) && !vOf(c).enabled);
+  const custs = custsAll.filter(c => !vOf(c).hidden && !projC.includes(c));
+  const hideBtn = (c, on) => `<button class="btn small ghost" style="padding:2px 8px;font-size:12px;float:right" data-act="v-hide" data-cid="${esc(c.id)}" data-on="${on ? 1 : 0}">${on ? '已不在' : '移回來'}</button>`;
   const ts = Calc.types(st);
   const seed = S.seedResult ? `<div class="alert a-info">${S.seedResult.map(r => `${r.no}.${esc(r.nm)}：${r.m.length === 1 ? '✓ ' + esc(r.m[0].name) : r.m.length ? '⚠ 對到多個（' + r.m.map(m => esc(m.name)).join('、') + '），請手動勾選' : '✗ 找不到，請手動勾選'}`).join('<br>')}</div>` : '';
   return `<div class="card set"><div class="title">位置種類與換算</div>${S.settingsExists ? '' : '<div class="alert a-warn">還沒有設定，按「儲存」會用預設值建立。</div>'}
@@ -1052,12 +1062,15 @@ function vSettings(){
     <div class="card set"><div class="title">${esc(whName(realWh))} 的廠商</div>
     <div class="mute">名稱讀「客戶主檔」。勾選＝列入盤點；排序可以沿用紙本編號。換算覆寫空白＝用預設。</div>
     <div class="row" style="margin:8px 0"><button class="btn small sec" data-act="seed">貼上紙本名單自動對應</button></div>${seed}
+    <div class="mute">廠商已經不在了，按名字右邊的「已不在」收到最下面（ERP 客戶主檔不受影響，隨時可以移回來）。</div>
     <table><tr><th>啟用</th><th>排序</th><th>廠商</th></tr>${custs.map(c => { const v = (st.vendors || {})[c.id] || {};
       return `<tr><td><input type="checkbox" data-vset="enabled" data-cid="${esc(c.id)}" ${v.enabled ? 'checked' : ''}></td><td style="width:60px"><input type="number" data-vset="order" data-cid="${esc(c.id)}" value="${esc(v.order ?? '')}"></td>
-      <td>${esc(c.name)}${v.enabled ? `<details data-cid="${esc(c.id)}" ${S.openCid === c.id ? 'open' : ''}><summary>換算覆寫、工序對應、庫存計算${Object.values(v.overrides || {}).some(isNum) ? '（有覆寫）' : ''}${Calc.invOf(st, c.id) ? `（庫存計算：${esc(((st.groups || {})[Calc.invOf(st, c.id).group] || {}).name || '')}）` : ''}</summary>
+      <td>${hideBtn(c, true)}${esc(c.name)}${v.enabled ? `<details data-cid="${esc(c.id)}" ${S.openCid === c.id ? 'open' : ''}><summary>換算覆寫、工序對應、庫存計算${Object.values(v.overrides || {}).some(isNum) ? '（有覆寫）' : ''}${Calc.invOf(st, c.id) ? `（庫存計算：${esc(((st.groups || {})[Calc.invOf(st, c.id).group] || {}).name || '')}）` : ''}</summary>
         <table style="margin-top:6px;background:#f7f9fb"><tr><td colspan="2"><b>換算覆寫</b><div class="mute">這家的某個位置 1 格算幾單位，跟預設不同才填；空白＝用預設（灰字）。</div></td></tr>${ts.map(t => `<tr><td>${esc(t.name)}</td><td style="width:80px"><input type="number" step="0.05" placeholder="${esc(t.unit)}" data-vset="overrides.${t.k}" data-cid="${esc(c.id)}" value="${esc(((v.overrides || {})[t.k]) ?? '')}"></td></tr>`).join('')}
         </table><table style="margin-top:6px;background:#f7f9fb"><tr><td colspan="2"><b>ERP 工序對應</b><div class="mute">回填清單會在數字下面顯示這個工序名稱，提醒你填到 ERP 的哪一項。只是提示，不影響計算；選「不對應」也可以。</div></td></tr>
-        ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)}</td><td style="width:60%">${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table>${invSettings(st, c.id, v)}</details>` : ''}</td></tr>`; }).join('')}</table></div>
+        ${Calc.groups(st).map(g => `<tr><td>${esc(g.name)}</td><td style="width:60%">${procSelect(c.id, g.k, ((v.processMap || {})[g.k]) || '')}</td></tr>`).join('')}</table>${invSettings(st, c.id, v)}</details>` : ''}</td></tr>`; }).join('')}</table>
+    ${projC.length ? `<details style="margin-top:10px"><summary><b>專案（${projC.length}）</b>：不用勾選，到「月結算」填到貨單位</summary><table>${projC.map(c => `<tr><td>${hideBtn(c, true)}${esc(c.name)}</td></tr>`).join('')}</table></details>` : ''}
+    ${hiddenC.length ? `<details style="margin-top:10px"><summary><b>已不在（${hiddenC.length}）</b></summary><table>${hiddenC.map(c => `<tr><td>${hideBtn(c, false)}${esc(c.name)}</td></tr>`).join('')}</table></details>` : ''}</div>
     <div class="card"><div class="title">匯入過去盤點（紙本）</div>
     <div class="mute">選擇 Claude 從紙本整理好的匯入檔（.json）。匯入的盤點直接是「已鎖定」，會被當作「上次」比對；同一天已有紀錄的會略過，不會覆蓋。</div>
     <div class="row" style="margin-top:8px"><input type="file" id="impFile" accept=".json,application/json"><button class="btn small sec" data-act="import">匯入</button></div></div>
@@ -1198,12 +1211,59 @@ function monthResults(month){
     return Object.entries(md.snapshot).map(([cid, s]) => ({cid, name: s.name, order: s.order ?? 999, inv: s.inv, r: s.r, processName: s.processName || '',
       f: {value: s.final.value, adjusted: !!s.final.adjusted, note: s.final.note || '', stale: false, sug: s.r.value}})).sort((a, b) => a.order - b.order || a.name.localeCompare(b.name));
   const {w, me} = invIndex(), skip = (md && md.skip) || {};
-  return monthVendors().map(v => {
+  return [...monthVendors().map(v => {
     let table = null;
     if(v.inv.method === 'weekSku'){ if(S.sku[v.cid] === undefined) loadSku(v.cid); table = S.sku[v.cid] || null; }
     const r = Inv.month(month, v.cid, v.inv, w, me, skip, table, pct), f0 = ((md && md.final) || {})[v.cid] || {}, adjusted = !!f0.adjusted && isNum(f0.value);
     return {...v, r, f: {value: adjusted ? +f0.value : r.value, adjusted, note: f0.note || '', stale: adjusted && isNum(f0.suggestedAtSet) && +f0.suggestedAtSet !== r.value, sug: r.value}};
+  }), ...projResults(md)];
+}
+// 專案：這個月有到貨紀錄的才算，單位＝這個月到貨單位加總
+function projResults(md){
+  const pj = (md && md.proj) || {}, vs = (S.settings || DEFAULTS).vendors || {};
+  return Object.entries(pj).map(([cid, m]) => {
+    const arrivals = Object.entries(m || {}).map(([id, x]) => ({id, ...x})).sort((a, b) => a.date.localeCompare(b.date) || a.at - b.at);
+    if(!arrivals.length) return null;
+    const value = r3(arrivals.reduce((t, x) => t + (+x.units || 0), 0)), f0 = ((md && md.final) || {})[cid] || {}, adjusted = !!f0.adjusted && isNum(f0.value);
+    return {cid, name: (custOf(cid) || {}).name || cid, order: 1000, inv: PROJ_INV, processMap: (vs[cid] || {}).processMap || {},
+      r: {kind: 'proj', value, arrivals, weeks: [], block: [], warn: [], info: []},
+      f: {value: adjusted ? +f0.value : value, adjusted, note: f0.note || '', stale: adjusted && isNum(f0.suggestedAtSet) && +f0.suggestedAtSet !== value, sug: value}};
+  }).filter(Boolean).sort((a, b) => a.name.localeCompare(b.name));
+}
+// 這個倉的專案（名稱有「專案」、沒有收到「已不在」）
+function projVendors(){
+  const real = S.wh === TEST_WH ? defaultWh() : S.wh, vs = (S.settings || DEFAULTS).vendors || {};
+  return S.customers.filter(c => isProj(c) && !(vs[c.id] || {}).hidden && (matchWh(c.wh, real) || (vs[c.id] || {}).wh === real)).sort((a, b) => a.name.localeCompare(b.name));
+}
+async function projAdd(cid){
+  const month = S.month, md = monthDoc(month);
+  if(md && md.status === 'locked') return toast('這個月已鎖定');
+  const name = (custOf(cid) || {}).name || cid, today = getTodayTW(), def = today.slice(0, 7) === month ? today : month + '-01';
+  const res = await sheet(`<div class="title">${esc(name)}：到貨</div><div class="mute">只算到貨那個月；同一個月到貨兩次就新增兩筆，會加總。</div>
+    <div class="row" style="margin-top:8px"><span>到貨日</span><input id="pDate" type="date" value="${def}" style="font-size:18px;margin:4px 0"></div>
+    <div class="row"><span>單位</span><input id="pUnits" type="text" inputmode="decimal" placeholder="例如 2" autocomplete="off" style="font-size:24px;margin:4px 0"></div>
+    <input id="pNote" type="text" placeholder="備註（選填，例如 2 棧板）" style="font-size:16px;font-weight:400;text-align:left;margin:4px 0">
+    <div class="row"><span class="grow"></span><button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">新增</button></div>`, (el, done) => {
+    setTimeout(() => el.querySelector('#pUnits').focus(), 50);
+    el.querySelector('[data-x=cancel]').onclick = () => done(undefined);
+    el.querySelector('[data-x=ok]').onclick = () => {
+      const date = el.querySelector('#pDate').value, u = el.querySelector('#pUnits').value.trim(), note = el.querySelector('#pNote').value.trim();
+      if(!date || date.slice(0, 7) !== month) return toast(`到貨日要在 ${month} 這個月`);
+      if(!(isNum(u) && +u > 0)) return toast('單位請輸入大於 0 的數字');
+      done({date, units: +u, note});
+    };
   });
+  if(!res) return;
+  await ensureMonthDoc(month);
+  const id = 'a' + Date.now();
+  await api.updMonthly(mId(month), {[`proj.${cid}.${id}`]: {...res, ...who()}, log: UNION({action: 'proj-add', name, note: `${res.date} ${fmtN(res.units)} 單位${res.note ? ' ' + res.note : ''}`, ...who()})});
+  toast('已新增到貨');
+}
+async function projDel(cid, id){
+  const month = S.month, md = monthDoc(month), x = (((md || {}).proj || {})[cid] || {})[id]; if(!x) return;
+  const name = (custOf(cid) || {}).name || cid;
+  if(!await confirmBox(`刪除 ${name} ${x.date} 到貨 ${fmtN(x.units)} 單位？`, '刪除', true)) return;
+  await api.updMonthly(mId(month), {[`proj.${cid}.${id}`]: DEL, log: UNION({action: 'proj-del', name, note: `${x.date} ${fmtN(x.units)} 單位`, ...who()})});
 }
 const fmtV = (x, mode) => x === null || x === undefined ? '—' : mode === 'ceil' ? fmtN(x) : (+x).toFixed(1);
 function vMonth(){
@@ -1220,7 +1280,10 @@ function vMonth(){
   const vendorCard = x => {
     const r = x.r, inv = x.inv, canEdit = admin && !locked;
     let body;
-    if(r.kind === 'monthEnd') body = `<table><tr><th>月底庫存</th><th class="n">庫存日期</th><th class="n">手上庫存</th><th class="n">單位</th></tr>
+    if(r.kind === 'proj') body = `<table><tr><th>到貨日</th><th class="n">單位</th><th>備註</th>${canEdit ? '<th></th>' : ''}</tr>${r.arrivals.map(a => `<tr><td>${Inv.md(a.date)}</td><td class="n"><b>${fmtN(a.units)}</b></td>
+      <td><span class="mute">${esc(a.note || '')}${a.byName ? `（${esc(a.byName)}）` : ''}</span></td>${canEdit ? `<td class="n"><button class="btn small ghost" style="padding:2px 8px;font-size:12px" data-act="p-del" data-cid="${esc(x.cid)}" data-id="${esc(a.id)}">刪除</button></td>` : ''}</tr>`).join('')}
+      <tr><td><b>這個月合計</b></td><td class="n"><b>${fmtN(r.value)}</b></td><td colspan="${canEdit ? 2 : 1}">${canEdit ? `<button class="btn small ghost" style="padding:2px 8px;font-size:12px" data-act="p-add" data-cid="${esc(x.cid)}">＋到貨</button>` : ''}</td></tr></table>`;
+    else if(r.kind === 'monthEnd') body = `<table><tr><th>月底庫存</th><th class="n">庫存日期</th><th class="n">手上庫存</th><th class="n">單位</th></tr>
       <tr><td>${+month.slice(5)} 月</td><td class="n">${r.invDate ? Inv.md(r.invDate) : '—'}</td><td class="n">${fmtN(r.qty) || '—'}</td><td class="n"><b>${fmtV(r.value, inv.round)}</b></td></tr></table>`;
     else body = `<table><tr><th>算</th><th>週</th><th class="n">庫存日期</th><th class="n">手上庫存</th><th class="n">單位</th></tr>${r.weeks.map(wk => {
       const mon = Inv.addDays(wk.friday, -4), st2 = wk.off ? 'opacity:.45;text-decoration:line-through' : '';
@@ -1235,7 +1298,7 @@ function vMonth(){
     const tbl = inv.method === 'weekSku' ? (locked ? '' : (() => { const t = S.sku[x.cid]; return `<div class="mute" style="margin-top:6px">換算表：${t ? `${t.rows.length} 列（${esc(t.customer)}），${esc(t.byName || '')} ${fmtTime(t.importedAt)} 匯入` : t === null ? '<b style="color:var(--bad)">還沒匯入</b>' : '讀取中…'}
       <label class="btn small ghost" style="margin-left:6px">匯入佔倉工具設定備份 (JSON)<input type="file" accept=".json,application/json" data-skufile="${esc(x.cid)}" hidden></label>${DEMO ? ' <button class="btn small ghost" data-act="sku-demo-dl">下載測試換算表</button>' : ''}</div>`; })()) : '';
     return `<div class="card"><div class="row"><b class="grow" style="font-size:17px">${x.order < 999 ? x.order + '. ' : ''}${esc(x.name)}</b><span class="chip c-none">${esc(gname)}</span></div>
-      <div class="mute">${esc(INV_METHODS[inv.method].name)}${INV_METHODS[inv.method].div ? `（÷ ${fmtN(inv.divisor) || '？'}）` : ''}・${inv.method === 'monthEnd' ? '' : '每週'}${esc(ROUND_NAME[inv.round] || '')}${inv.sgName ? `・SG：${esc(inv.sgName)}` : ''}</div>
+      <div class="mute">${esc(invName(inv.method))}${(INV_METHODS[inv.method] || {}).div ? `（÷ ${fmtN(inv.divisor) || '？'}）` : ''}${inv.method === 'proj' ? '' : `・${inv.method === 'monthEnd' ? '' : '每週'}${esc(ROUND_NAME[inv.round] || '')}`}${inv.sgName ? `・SG：${esc(inv.sgName)}` : ''}</div>
       ${body}${msgs ? `<div style="font-size:13px;margin-top:6px">${msgs}</div>` : ''}${umHtml}
       <div class="row" style="margin-top:8px"><span class="grow">最終值</span>${canEdit ? `<button class="ed ${x.f.adjusted ? 'adj' : ''}" data-act="m-final" data-cid="${esc(x.cid)}">${x.f.value === null ? '—' : fmtN(x.f.value)}</button>` : `<b style="font-size:18px">${x.f.value === null ? '—' : fmtN(x.f.value)}</b>`}
         ${x.f.adjusted ? '<span class="badge b-adj">Jay 調整過</span>' : ''}${x.f.stale ? `<span class="badge b-stale">月平均已變成 ${fmtN(x.f.sug)}</span>` : ''}
@@ -1256,7 +1319,14 @@ function vMonth(){
       <div class="mute" style="margin-top:4px">算哪幾週：那週的週五落在這個月就算（${Inv.fridaysOf(month).map(Inv.md).join('、')}）。${admin ? '取消勾選就不算那週。' : ''}</div></div>`
     + (S.invPreview ? vInvPreview() : upload)
     + (res.length ? res.map(vendorCard).join('') : `<div class="card mute">${admin ? '還沒有庫存計算的廠商。請到「設定」→ 廠商的「換算覆寫、工序對應」裡設定「庫存計算」。' : '還沒有庫存計算的廠商。'}</div>`)
-    + lockCard + fill;
+    + projCard(res, locked, admin) + lockCard + fill;
+}
+function projCard(res, locked, admin){
+  if(locked) return '';
+  const has = new Set(res.filter(x => x.r.kind === 'proj').map(x => x.cid)), rest = projVendors().filter(c => !has.has(c.id));
+  if(!rest.length) return '';
+  return `<div class="card"><div class="title">專案：這個月還沒有到貨紀錄</div><div class="mute">專案只收到貨那個月的單位，之後併入本家現場點。這個月有到貨就按「＋到貨」。不做了的專案可以到設定收進「已不在」。</div>
+    <table>${rest.map(c => `<tr><td>${esc(c.name)}</td><td class="n">${admin ? `<button class="btn small ghost" data-act="p-add" data-cid="${esc(c.id)}">＋到貨</button>` : ''}</td></tr>`).join('')}</table></div>`;
 }
 function mProcName(x){
   if(x.processName) return x.processName;
@@ -1325,8 +1395,9 @@ function mCopy(){
 function mExport(){
   const res = monthResults(S.month), a = [], b = [];
   for(const x of res){
-    b.push({廠商: x.name, 計算方式: INV_METHODS[x.inv.method].name, 係數: x.inv.divisor ?? '', 月平均或月底值: x.r.value ?? '', 最終值: x.f.value ?? '', Jay調整: x.f.adjusted ? '是' : '', 備註: x.f.note});
+    b.push({廠商: x.name, 計算方式: invName(x.inv.method), 係數: x.inv.divisor ?? '', 月平均或月底值: x.r.value ?? '', 最終值: x.f.value ?? '', Jay調整: x.f.adjusted ? '是' : '', 備註: x.f.note});
     if(x.r.kind === 'monthEnd') a.push({廠商: x.name, 週: '月底', 是否計入: '是', 庫存日期: x.r.invDate || '', 手上庫存: x.r.qty ?? '', 換算值: x.r.raw ?? '', 單位: x.r.value ?? ''});
+    for(const ar of x.r.arrivals || []) a.push({廠商: x.name, 週: '專案到貨', 是否計入: '是', 庫存日期: ar.date, 單位: ar.units, 備註: ar.note || ''});
     for(const wk of x.r.weeks || []) a.push({廠商: x.name, 週: `${Inv.addDays(wk.friday, -4)}～${wk.friday}`, 是否計入: wk.off ? '否' : '是', 庫存日期: wk.invDate || '', 手上庫存: wk.qty ?? '', 換算值: wk.raw ?? '', 單位: wk.value ?? '', 沒設定的SKU數: (wk.unmatched || []).length});
   }
   const wb = XLSX.utils.book_new();
@@ -1398,6 +1469,9 @@ document.addEventListener('click', async e => {
     else if(a === 'm-final') await mSetFinal(cid);
     else if(a === 'm-note') await mSetNote(cid);
     else if(a === 'm-lock') await mLock();
+    else if(a === 'v-hide'){ const on = b.dataset.on === '1'; S.openCid = null; await setVendor(cid, on ? {hidden: true, enabled: false} : {hidden: DEL}); toast(on ? '已收到「已不在」' : '已移回來'); }
+    else if(a === 'p-add') await projAdd(cid);
+    else if(a === 'p-del') await projDel(cid, b.dataset.id);
     else if(a === 'm-unlock') await mUnlock();
     else if(a === 'm-copy-all') mCopy();
     else if(a === 'm-copy-cell') copyText(b.dataset.text || '');
