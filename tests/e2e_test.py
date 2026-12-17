@@ -1,0 +1,115 @@
+# 端到端測試：用 ?demo=1（假資料、不連 Firebase）
+# 執行：python tests/e2e_test.py        （需要 pip install playwright、python -m playwright install chromium）
+import http.server, functools, threading, sys, os, traceback
+from playwright.sync_api import sync_playwright
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+TODAY = '2026-12-16T10:00:00+08:00'
+
+def serve():
+    class Quiet(http.server.SimpleHTTPRequestHandler):
+        def log_message(self, *a): pass
+    h = functools.partial(Quiet, directory=ROOT)
+    s = http.server.ThreadingHTTPServer(('127.0.0.1', 0), h)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    return s
+
+def open_demo(browser, port, query='demo=1', width=1000):
+    page = browser.new_page(viewport={'width': width, 'height': 900})
+    page.errors = []
+    page.on('pageerror', lambda e: page.errors.append(str(e)))
+    page.clock.set_fixed_time(TODAY)
+    page.goto(f'http://127.0.0.1:{port}/index.html?{query}')
+    page.wait_for_selector('#app .card')
+    return page
+
+def go(page, v):
+    page.click(f'nav [data-act="go"][data-v="{v}"]')
+
+def start_and_open_vendor(page):
+    page.click('[data-act="start"]')
+    page.wait_for_selector('[data-act="vendor"]')
+    page.locator('[data-act="vendor"]').first.click()
+    page.wait_for_selector('[data-act="done"]')
+
+# ---------- Bug 1 ----------
+def test_bug1_blank_cells_ask_before_zero(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="1"]').first.click()
+    page.wait_for_timeout(200)
+    page.click('[data-act="done"]')
+    page.wait_for_selector('#sheet:not([hidden])', timeout=3000)
+    assert '棧板（包材）' in page.inner_text('#sheet'), page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]')
+    page.wait_for_timeout(300)
+    assert page.locator('[data-act="done"]').count() == 1, '按取消後應該還在這家'
+    page.click('[data-act="done"]')
+    page.click('#sheet [data-x="1"]')
+    page.wait_for_selector('[data-act="vendor"]')
+
+def test_bug1_all_filled_no_confirm(page):
+    start_and_open_vendor(page)
+    for b in page.locator('[data-act="inc"][data-d="1"]').all():
+        b.click(); page.wait_for_timeout(100)
+    page.click('[data-act="done"]')
+    page.wait_for_selector('[data-act="vendor"]', timeout=3000)
+    assert page.locator('#sheet:not([hidden])').count() == 0
+
+# ---------- Bug 2 ----------
+def set_date(page, sel, v):
+    page.eval_on_selector(sel, "(el, v) => { el.value = v; el.dispatchEvent(new Event('change', {bubbles: true})); }", v)
+    page.wait_for_timeout(150)
+
+def test_bug2_inv_date_bad_year(page):
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    set_date(page, '#invDate', '0002-12-20')
+    assert '年份' in page.inner_text('#invDateErr')
+    assert '12/14–12/18' in page.inner_text('#app'), '週次不應該被怪日期改掉'
+    set_date(page, '#invDate', '2026-12-18')
+    assert page.inner_text('#invDateErr').strip() == ''
+
+def test_bug2_inv_date_other_month_warns(page):
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    set_date(page, '#invDate', '2026-11-28')
+    t = page.inner_text('#app')
+    assert '算進 11 月' in t and '不是上面選的 12 月' in t, t[:500]
+
+def test_bug2_start_count_bad_year(page):
+    page.wait_for_selector('#startDate')
+    set_date(page, '#startDate', '0020-12-16')
+    page.click('[data-act="start"]')
+    page.wait_for_timeout(300)
+    assert '年份' in page.inner_text('#toast')
+    assert page.locator('[data-act="vendor"]').count() == 0
+
+# ---------- Bug 3 ----------
+def test_bug3_future_weeks_not_errors(page):
+    go(page, 'month'); page.wait_for_selector('#invDate'); page.wait_for_timeout(300)
+    t = page.inner_text('#app')
+    assert '12/18 那週沒有上傳' not in t
+    assert '還沒到' in t
+    assert '12/11 那週沒有上傳' in t, '已經過了的週還是要當錯誤'
+    assert '目前 1／4 週' in t, '月平均要寫出目前幾週'
+    assert '⏳' in t and '12 月還沒結束' in t
+    assert page.locator('[data-act="m-lock"][disabled]').count() == 1, '還沒到的週仍然擋鎖定'
+
+TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
+
+if __name__ == '__main__':
+    only = sys.argv[1] if len(sys.argv) > 1 else ''
+    srv = serve(); port = srv.server_address[1]; fails = 0
+    with sync_playwright() as p:
+        browser = p.chromium.launch(channel=os.environ.get('PW_CHANNEL', 'chrome'))   # 用電腦上的 Chrome，不用另外下載
+        for t in TESTS:
+            if only not in t.__name__: continue
+            q = getattr(t, 'query', 'demo=1'); page = open_demo(browser, port, q, getattr(t, 'width', 1000))
+            try:
+                t(page)
+                assert not page.errors, '主控台錯誤：' + ' | '.join(page.errors)
+                print('PASS', t.__name__)
+            except Exception as e:
+                fails += 1; print('FAIL', t.__name__, '→', (str(e) or type(e).__name__).splitlines()[0][:300])
+            page.close()
+        browser.close()
+    print(f'{len(TESTS)} tests, {fails} failed' if not only else f'{fails} failed')
+    sys.exit(1 if fails else 0)
