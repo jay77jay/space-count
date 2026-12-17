@@ -278,6 +278,73 @@ def test_n8_blank_confirm_main_button_is_go_back(page):
     main = page.locator('#sheet button:not(.ghost)')
     assert main.count() == 1 and main.inner_text() == '回去點', main.all_inner_texts()
 
+# ---------- 第二輪 N9–N19 體驗 ----------
+def keypad(page, val):
+    page.locator('[data-act="type"]').first.click(); page.wait_for_selector('#sheet:not([hidden]) #shIn')
+    page.fill('#shIn', val); page.click('#sheet [data-x="ok"]'); page.wait_for_timeout(300)
+
+def test_n9_fullwidth_and_comma(page):
+    start_and_open_vendor(page)
+    keypad(page, '１')
+    assert page.locator('[data-act="type"]').first.inner_text() == '1'
+    keypad(page, '1,5')
+    assert page.locator('[data-act="type"]').first.inner_text() == '1.5'
+
+def test_n10_keypad_error_inline(page):
+    start_and_open_vendor(page)
+    keypad(page, '1.3')
+    assert '0.5 的倍數' in page.inner_text('#shErr')
+
+def test_n11_minus_on_blank_sets_zero(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="-1"]').first.click(); page.wait_for_timeout(300)
+    assert page.locator('[data-act="type"]').first.inner_text() == '0'
+
+def test_n12_number_box_fixed_width(page):
+    start_and_open_vendor(page)
+    w1 = page.locator('[data-act="type"]').first.bounding_box()['width']
+    keypad(page, '2.5')
+    w2 = page.locator('[data-act="type"]').first.bounding_box()['width']
+    assert w1 == w2, (w1, w2)
+
+def test_n13_staff_month_no_checkbox(page):
+    go(page, 'month'); page.wait_for_selector('#invDate'); page.wait_for_timeout(300)
+    assert page.locator('[data-skip]').count() == 0
+    t = page.inner_text('#app')
+    assert '請取消勾選' not in t and '通知管理員' in t
+test_n13_staff_month_no_checkbox.query = 'demo=1&as=staff'
+
+def test_n14_preview_monthend_vendor_gray_when_not_month_end(page):
+    go(page, 'month'); page.wait_for_selector('[data-act="inv-demo"]')
+    page.click('[data-act="inv-demo"]'); page.wait_for_timeout(500)
+    assert '不用（這家用月底庫存）' in page.inner_text('#app')
+
+def test_n15_bad_file_error_stays(page):
+    go(page, 'month'); page.wait_for_selector('#invFile')
+    page.set_input_files('#invFile', files=[{'name': 'x.txt', 'mimeType': 'text/plain', 'buffer': b'hello'}])
+    page.click('[data-act="inv-read"]'); page.wait_for_timeout(4000)
+    assert page.inner_text('#invErr').strip() != '', '錯誤要留在上傳區'
+
+def test_n16_imported_count_says_paper(page):
+    page.evaluate("window.demoUpdate('WXZ_2026-11-03', {imported: true})"); page.wait_for_timeout(200)
+    page.click('[data-act="open"]'); page.wait_for_timeout(300)
+    t = page.inner_text('#app')
+    assert '還沒有人開始點' not in t and '紙本匯入' in t
+
+def test_n17_fill_every_vendor_has_process_line(page):
+    finish_first_vendor(page)
+    go(page, 'fill'); page.wait_for_timeout(500)
+    assert '未對應工序' in page.inner_text('#app')
+
+def test_n18_hide_button_is_icon_with_tip(page):
+    go(page, 'settings'); page.wait_for_selector('[data-act="v-hide"]')
+    b = page.locator('[data-act="v-hide"][data-on="1"]').first
+    assert '已不在' not in b.inner_text()
+    assert b.get_attribute('data-tip') == '移到「已不在」的列表'
+
+def test_n19_demo_banner(page):
+    assert page.locator('#demoBar').count() == 1
+
 TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
 
 if __name__ == '__main__':

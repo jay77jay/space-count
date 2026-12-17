@@ -23,6 +23,9 @@ header h1{margin:0;font-size:17px;font-weight:900;flex:1;min-width:0;white-space
 header select{background:#2c3a47;border:1px solid #5f7488;color:#fff;border-radius:8px;padding:4px 6px;font-size:14px}
 header button{background:transparent;border:1px solid #5f7488;color:#fff;border-radius:8px;padding:4px 9px;font-size:13px;cursor:pointer}
 #ver{font-size:11px;opacity:.6}
+#ver .vs{display:none}
+@media (max-width:480px){ #ver .vl{display:none} #ver .vs{display:inline} }
+#demoBar{background:#f08c00;color:#fff;text-align:center;font-size:13px;font-weight:700;padding:3px 8px}
 /* 同步提示浮在畫面上，不佔版面（v2：原本會把整頁推下去再拉回來） */
 #netbar{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(76px + env(safe-area-inset-bottom));z-index:40;font-size:13px;padding:5px 14px;border-radius:999px;text-align:center;max-width:94vw;box-shadow:0 2px 8px rgba(0,0,0,.18);pointer-events:none}
 #netbar.off{background:var(--bad);color:#fff}
@@ -54,7 +57,7 @@ main{max-width:760px;margin:0 auto;padding:12px}
 .cell .lbl{flex:1;min-width:0}
 .cell .lbl b{display:block;font-size:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .cell .meta{font-size:12px;color:#8795a1;height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.num{min-width:54px;height:48px;border-radius:12px;border:2px solid var(--steel);background:#fff;font-size:24px;font-weight:900;cursor:pointer;padding:0 8px}
+.num{width:72px;min-width:72px;height:48px;border-radius:12px;border:2px solid var(--steel);background:#fff;font-size:24px;font-weight:900;cursor:pointer;padding:0 8px}
 .num.blank{border-style:dashed;color:#aab4bd;font-size:15px;font-weight:400}
 .pm{width:44px;height:48px;flex:none;border-radius:12px;border:0;background:var(--steel);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
 .pm.half{background:#6b8399;font-size:15px}
@@ -64,6 +67,9 @@ main{max-width:760px;margin:0 auto;padding:12px}
 table{border-collapse:collapse;width:100%}
 th,td{padding:7px 6px;border-bottom:1px solid #e6eaee;text-align:left;font-size:14px;vertical-align:middle}
 th{font-size:12px;color:var(--mute);font-weight:700;white-space:nowrap}
+/* 滑鼠移過去才顯示的說明 */
+[data-tip]{position:relative}
+[data-tip]:hover::after,[data-tip]:focus-visible::after{content:attr(data-tip);position:absolute;right:0;top:calc(100% + 4px);background:var(--ink);color:#fff;font-size:12px;font-weight:400;padding:4px 8px;border-radius:6px;white-space:nowrap;z-index:30;pointer-events:none}
 input.bad,select.bad{border-color:var(--bad)!important;background:var(--bad-bg)!important}
 td.n,th.n{text-align:right}
 .ed{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;min-width:48px;font-weight:700;cursor:pointer;font-size:15px}
@@ -109,10 +115,11 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-17-3';
+const VERSION = '2026-12-17-4';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
-$('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
+$('#ver').innerHTML = `<span class="vl">v${VERSION}</span><span class="vs">v${VERSION.slice(5)}</span>`;   // 手機上縮短，才不會被截掉
+if(DEMO) document.querySelector('header').insertAdjacentHTML('afterend', '<div id="demoBar">🧪 測試模式（資料不會存）</div>');
 
 /* ================= 小工具 ================= */
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
@@ -582,13 +589,15 @@ function sheet(html, onMount){
 function askNumber(title, value, {allowBlank = false, half = true, hint = ''} = {}){
   return sheet(`<div class="title">${esc(title)}</div>${hint ? `<div class="mute">${esc(hint)}</div>` : ''}
     <input id="shIn" type="text" inputmode="decimal" value="${esc(fmtN(value))}" autocomplete="off">
+    <div id="shErr" style="color:var(--bad);font-size:14px;min-height:1.3em;margin:2px 0 4px"></div>
     <div class="row">${allowBlank ? '<button class="btn ghost small" data-x="blank">清空（還沒點）</button>' : ''}<span class="grow"></span>
     <button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">確定</button></div>`, (el, done) => {
     const inp = el.querySelector('#shIn'); setTimeout(() => { inp.focus(); inp.select(); }, 50);
     const ok = () => {
-      const s = inp.value.trim().replace('½', '.5');
-      if(s === '') return allowBlank ? done(null) : toast('請輸入數字');
-      if(half ? !Calc.validHalf(s) : !(isNum(s) && +s >= 0)) return toast(half ? '只能輸入 0 或 0.5 的倍數' : '請輸入 0 以上的數字');
+      // 全形數字（注音輸入法常見）轉半形；「1,5」當成 1.5
+      const s = inp.value.replace('½', '.5').normalize('NFKC').trim().replace(/[,，、]/g, '.'), err = el.querySelector('#shErr');
+      if(s === '') return allowBlank ? done(null) : (err.textContent = '請輸入數字');
+      if(half ? !Calc.validHalf(s) : !(isNum(s) && +s >= 0)) return err.textContent = (half ? `「${inp.value}」不行：只能輸入 0 或 0.5 的倍數` : '請輸入 0 以上的數字');
       done(+s);
     };
     inp.onkeydown = e => { if(e.key === 'Enter') ok(); };
@@ -994,7 +1003,7 @@ function headCard(cnt){
     ${S.fromHistory ? `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-nav="1" data-v="history">‹ 返回歷史</button>${viewing && active() ? '<button class="btn small ghost" data-act="back-active">回到目前的盤點</button>' : ''}</div>` : ''}
     ${viewing ? `<div class="alert a-info">正在看過去的盤點（唯讀）。${S.fromHistory ? '' : '<button class="btn small ghost" data-act="back-active">回到目前</button>'}</div>` : ''}
     <div class="row"><div class="grow"><div class="title">${esc(whName(cnt.wh))} ${esc(cnt.startDate)} 盤點</div>
-    <div class="mute">${cnt.firstCountAt ? `點數時間 ${fmtTime(cnt.firstCountAt)} ～ ${fmtTime(cnt.lastCountAt)}` : '還沒有人開始點'}${cnt.status === 'locked' ? `・${esc(cnt.lockedByName || '')} ${fmtTime(cnt.lockedAt)} 鎖定` : ''}</div></div>
+    <div class="mute">${cnt.firstCountAt ? `點數時間 ${fmtTime(cnt.firstCountAt)} ～ ${fmtTime(cnt.lastCountAt)}` : cnt.imported ? '紙本匯入' : '還沒有人開始點'}${cnt.status === 'locked' ? `・${esc(cnt.lockedByName || '')} ${fmtTime(cnt.lockedAt)} 鎖定` : ''}</div></div>
     <span class="chip ${cnt.status === 'locked' ? 'c-locked' : 'c-counting'}">${cnt.status === 'locked' ? '已鎖定' : '盤點中'}</span></div>
     <div class="prog"><div style="width:${vs.length ? done / vs.length * 100 : 0}%"></div></div>
     <div class="row mute"><span class="grow">已點完 <b style="color:var(--ink);font-size:16px">${done}／${vs.length}</b> 家</span>${S.me.admin ? `<span>已確認 ${conf}／${vs.length}</span>` : ''}</div>
@@ -1100,14 +1109,14 @@ function vFill(cnt){
   const pname = (cid, g) => {
     if(locked && pnSnap[cid]) return pnSnap[cid][g] || '';
     const pid = (((cfg.vendors || {})[cid] || {}).processMap || {})[g]; if(!pid) return '';
-    const ps = S.procCache[cid]; if(!ps){ getProcs(cid).then(render).catch(() => {}); return ''; }
+    const ps = S.procCache[cid]; if(!ps){ getProcs(cid).then(render).catch(() => {}); return null; }   // null＝讀取中
     return (ps.find(p => p.id === pid) || {}).name || '';
   };
   const vs = vList(cnt);
   const rows = vs.map((v, i) => `<tr><td class="copyable" data-act="copy-cell" data-i="${i}" data-g="">${esc(v.name)}</td>` + groups.map(g => {
     if(Calc.invGroup(cfg, v.cid) === g.k) return `<td class="n mute">見月結算</td>`;
     const f = Calc.final(cnt, v, v.cid, g.k, cfg), pn = pname(v.cid, g.k);
-    return `<td class="n copyable" data-act="copy-cell" data-i="${i}" data-g="${g.k}"><b style="font-size:18px">${fmtN(f.value)}</b>${pn ? `<div class="mute">${esc(pn)}</div>` : ''}</td>`;
+    return `<td class="n copyable" data-act="copy-cell" data-i="${i}" data-g="${g.k}"><b style="font-size:18px">${fmtN(f.value)}</b>${pn === null ? '' : `<div class="mute" ${pn ? '' : 'style="color:#b8c0c7"'}>${pn ? esc(pn) : '未對應工序'}</div>`}</td>`;
   }).join('') + '</tr>').join('');
   return headCard(cnt) + (locked ? '' : '<div class="alert a-warn">還沒鎖定，下面的數字可能還會變。</div>') + `<div class="card">
     <div class="row" style="margin-bottom:8px"><b class="grow">倉儲費回填清單</b><button class="btn small" data-act="copy-all">複製整表</button></div>
@@ -1150,7 +1159,8 @@ function vSettings(){
   const vOf = c => (st.vendors || {})[c.id] || {};
   const hiddenC = custsAll.filter(c => isHidden(c, vOf(c))), projC = custsAll.filter(c => !isHidden(c, vOf(c)) && isProj(c) && !vOf(c).enabled);
   const custs = custsAll.filter(c => !isHidden(c, vOf(c)) && !projC.includes(c));
-  const hideBtn = (c, on) => `<button class="btn small ghost" style="padding:2px 8px;font-size:12px;float:right" data-act="v-hide" data-cid="${esc(c.id)}" data-on="${on ? 1 : 0}" title="${on ? '收到下面的「已不在」區' : '移回上面的廠商列表'}">${on ? '已不在 ↓' : '↑ 移回來'}</button>`;
+  const hideBtn = (c, on) => on ? `<button class="btn small ghost" style="padding:2px 8px;font-size:14px;float:right" data-act="v-hide" data-cid="${esc(c.id)}" data-on="1" data-tip="移到「已不在」的列表" aria-label="移到「已不在」的列表">📥</button>`
+    : `<button class="btn small ghost" style="padding:2px 8px;font-size:12px;float:right" data-act="v-hide" data-cid="${esc(c.id)}" data-on="0">↑ 移回來</button>`;
   const ts = Calc.types(st);
   const seed = S.seedResult ? `<div class="alert a-info">${S.seedResult.map(r => `${r.no}.${esc(r.nm)}：${r.m.length === 1 ? '✓ ' + esc(r.m[0].name) : r.m.length ? '⚠ 對到多個（' + r.m.map(m => esc(m.name)).join('、') + '），請手動勾選' : '✗ 找不到，請手動勾選'}`).join('<br>')}</div>` : '';
   return `<div class="card set"><div class="title">位置種類與換算</div>${S.settingsExists ? '' : '<div class="alert a-warn">還沒有設定，按「儲存」會用預設值建立。</div>'}
@@ -1222,12 +1232,16 @@ function suggestSg(name, sgNames){
 }
 async function invRead(){
   const f = ($('#invFile') || {}).files && $('#invFile').files[0];
-  if(!f) return toast('請先選擇 SG 庫存單（.xlsx）');
-  const buf = await f.arrayBuffer();
-  invParse(f.name, sgBookRows(XLSX.read(new Uint8Array(buf), {type: 'array'})));   // 一定要包 Uint8Array，直接傳 ArrayBuffer 會讀壞
+  if(!f){ S.invErr = '請先選擇 SG 庫存單（.xlsx）'; return render(); }
+  let rows;
+  try{ const buf = await f.arrayBuffer(); rows = sgBookRows(XLSX.read(new Uint8Array(buf), {type: 'array'})); }   // 一定要包 Uint8Array，直接傳 ArrayBuffer 會讀壞
+  catch(e){ S.invErr = `「${f.name}」讀不出來，請確認是 SG 匯出的 Excel（.xlsx）：${e.message}`; return render(); }
+  invParse(f.name, rows);
 }
+// 讀取的錯誤留在上傳區（以前只用 toast 閃幾秒），重新選檔才清掉
 function invParse(fileName, rows){
-  let parsed; try{ parsed = Inv.parseSG(rows); }catch(e){ return toast(e.message, 7000); }
+  let parsed; try{ parsed = Inv.parseSG(rows); }catch(e){ S.invErr = `「${fileName}」：${e.message}`; return render(); }
+  S.invErr = '';
   const sgNames = Object.keys(parsed.byCust), map = {};
   for(const v of monthVendors()) map[v.cid] = v.inv.sgName || (S.me.admin ? suggestSg(v.name, sgNames) : '');
   S.invPreview = {fileName, date: S.invDate, parsed, sgNames, map};
@@ -1247,7 +1261,7 @@ function vInvPreview(){
     const changed = sg !== (v.inv.sgName || '');
     const pick = S.me.admin ? `<select data-map="${esc(v.cid)}" style="max-width:150px"><option value="">（選擇）</option>${p.sgNames.map(s => `<option ${s === sg ? 'selected' : ''}>${esc(s)}</option>`).join('')}</select>${changed && sg ? '<div class="mute" style="color:var(--info)">儲存時會記住</div>' : ''}` : esc(sg || '—');
     return `<tr><td><b>${esc(v.name)}</b><div class="mute">${esc(INV_METHODS[v.inv.method].name)}</div></td><td>${pick}</td>
-      <td class="n">${vd.found ? fmtN(vd.qty) : '—'}</td><td class="n"><b>${r ? fmtN(Inv.round(r.raw, v.inv.round)) : '—'}</b></td></tr>
+      <td class="n">${vd.found ? fmtN(vd.qty) : '—'}</td><td class="n">${v.inv.method === 'monthEnd' && !S.invME ? '<span class="mute" style="font-size:12px">不用（這家用月底庫存）</span>' : `<b>${r ? fmtN(Inv.round(r.raw, v.inv.round)) : '—'}</b>`}</td></tr>
       ${warn.length ? `<tr><td colspan="4" style="color:var(--bad);font-size:13px;padding-top:0">⚠ ${warn.map(esc).join('；')}</td></tr>` : ''}`;
   }).join('');
   return `<div class="card"><div class="title">檢查後再儲存</div><div class="mute">${esc(p.fileName)}・表頭在第 ${p.parsed.headerRow} 列</div>
@@ -1385,6 +1399,7 @@ function vMonth(){
     ${fr.slice(0, 7) !== month ? `<div style="color:var(--warn);font-size:13px">⚠ 這份會算進 ${+fr.slice(5, 7)} 月，不是上面選的 ${+month.slice(5)} 月。日期沒選錯的話可以照常上傳。</div>` : ''}
     <label style="display:block;margin:8px 0"><input type="checkbox" id="invME" ${S.invME ? 'checked' : ''}> 也當作 <b>${+meM.slice(5)} 月月底庫存</b><span class="mute">（月底庫存÷係數的廠商用）</span></label>
     <div class="row"><input type="file" id="invFile" accept=".xlsx,.xls" class="grow"><button class="btn small sec" data-act="inv-read">讀取</button></div>
+    <div id="invErr" style="color:var(--bad);font-size:13px">${S.invErr ? '✗ ' + esc(S.invErr) : ''}</div>
     ${DEMO ? `<div class="row" style="margin-top:8px"><button class="btn small ghost" data-act="inv-demo">🧪 用測試庫存單</button><button class="btn small ghost" data-act="inv-demo-dl">下載測試庫存單</button></div>` : ''}</div>`;
   const vendorCard = x => {
     const r = x.r, inv = x.inv, canEdit = admin && !locked;
@@ -1394,16 +1409,17 @@ function vMonth(){
       <tr><td><b>這個月合計</b></td><td class="n"><b>${fmtN(r.value)}</b></td><td colspan="${canEdit ? 2 : 1}">${canEdit ? `<button class="btn small ghost" style="padding:2px 8px;font-size:12px" data-act="p-add" data-cid="${esc(x.cid)}">＋到貨</button>` : ''}</td></tr></table>`;
     else if(r.kind === 'monthEnd') body = `<table><tr><th>月底庫存</th><th class="n">庫存日期</th><th class="n">手上庫存</th><th class="n">單位</th></tr>
       <tr><td>${+month.slice(5)} 月</td><td class="n">${r.invDate ? Inv.md(r.invDate) : '—'}</td><td class="n">${fmtN(r.qty) || '—'}</td><td class="n"><b>${fmtV(r.value, inv.round)}</b></td></tr></table>`;
-    else body = `<table><tr><th>算</th><th>週</th><th class="n">庫存日期</th><th class="n">手上庫存</th><th class="n">單位</th></tr>${r.weeks.map(wk => {
+    else body = `<table><tr>${admin ? '<th>算</th>' : ''}<th>週</th><th class="n">庫存日期</th><th class="n">手上庫存</th><th class="n">單位</th></tr>${r.weeks.map(wk => {
       const mon = Inv.addDays(wk.friday, -4), st2 = wk.off ? 'opacity:.45;text-decoration:line-through' : '';
       const st3 = st2 || (wk.future ? 'color:var(--mute)' : '');   // 還沒到的週：灰字，不是錯誤
-      return `<tr style="${wk.missing ? 'background:var(--bad-bg)' : ''}"><td><input type="checkbox" data-skip="${wk.friday}" ${wk.off ? '' : 'checked'} ${canEdit ? '' : 'disabled'}></td>
+      return `<tr style="${wk.missing ? 'background:var(--bad-bg)' : ''}">${admin ? `<td><input type="checkbox" data-skip="${wk.friday}" ${wk.off ? '' : 'checked'} ${canEdit ? '' : 'disabled'}></td>` : ''}
         <td style="${st3}">${Inv.md(mon)}–${Inv.md(wk.friday)}</td><td class="n" style="${st3}">${wk.invDate ? Inv.md(wk.invDate) : wk.future ? '還沒到' : '—'}</td><td class="n" style="${st2}">${fmtN(wk.qty) || '—'}</td>
         <td class="n" style="${st2}"><b>${fmtV(wk.value, inv.round)}</b></td></tr>`; }).join('')}
-      <tr><td></td><td colspan="3"><b>月平均</b>${(r.counted ?? r.used) === r.used ? `（${r.used} 週）` : `（目前 ${r.used}／${r.counted} 週）`}</td><td class="n"><b>${fmtV(r.value, 'd1')}</b></td></tr></table>`;
+      <tr>${admin ? '<td></td>' : ''}<td colspan="3"><b>月平均</b>${(r.counted ?? r.used) === r.used ? `（${r.used} 週）` : `（目前 ${r.used}／${r.counted} 週）`}</td><td class="n"><b>${fmtV(r.value, 'd1')}</b></td></tr></table>`;
     const um = (r.weeks || []).filter(wk => !wk.off && wk.unmatched && wk.unmatched.length);
     const umHtml = um.length ? `<details style="margin-top:4px"><summary>沒設定換算的 SKU</summary>${um.map(wk => `<div class="mute" style="margin-top:4px"><b>${Inv.md(wk.friday)}</b>：${wk.unmatched.slice(0, 30).map(u => `${esc(u.s || '（沒有 SKU）')} ${esc(u.n)} ×${fmtN(u.h)}`).join('、')}${wk.unmatched.length > 30 ? '…' : ''}</div>`).join('')}</details>` : '';
-    const msgs = [...(r.block || []).map(m => `<div style="color:var(--bad)">✗ ${esc(m)}</div>`), ...(r.pending || []).map(m => `<div style="color:var(--mute)">⏳ ${esc(m)}</div>`), ...(r.warn || []).map(m => `<div style="color:var(--warn)">⚠ ${esc(m)}</div>`), ...(r.info || []).map(m => `<div style="color:var(--info)">ℹ ${esc(m)}</div>`)].join('');
+    const forStaff = m => admin ? m : m.replace('不算這週的話請取消勾選', '不算這週的話請通知管理員').replace('不想算的話請取消勾選', '不想算的話請通知管理員');
+    const msgs = [...(r.block || []).map(forStaff).map(m => `<div style="color:var(--bad)">✗ ${esc(m)}</div>`), ...(r.pending || []).map(m => `<div style="color:var(--mute)">⏳ ${esc(m)}</div>`), ...(r.warn || []).map(m => `<div style="color:var(--warn)">⚠ ${esc(m)}</div>`), ...(r.info || []).map(forStaff).map(m => `<div style="color:var(--info)">ℹ ${esc(m)}</div>`)].join('');
     const gname = ((st.groups || {})[inv.group] || {}).name || inv.group;
     const tbl = inv.method === 'weekSku' ? (locked ? '' : (() => { const t = S.sku[x.cid]; return `<div class="mute" style="margin-top:6px">換算表：${t ? `${t.rows.length} 列（${esc(t.customer)}），${esc(t.byName || '')} ${fmtTime(t.importedAt)} 匯入` : t === null ? '<b style="color:var(--bad)">還沒匯入</b>' : '讀取中…'}
       <label class="btn small ghost" style="margin-left:6px">匯入佔倉工具設定備份 (JSON)<input type="file" accept=".json,application/json" data-skufile="${esc(x.cid)}" hidden></label>${DEMO ? ' <button class="btn small ghost" data-act="sku-demo-dl">下載測試換算表</button>' : ''}</div>`; })()) : '';
@@ -1565,7 +1581,7 @@ document.addEventListener('click', async e => {
     else if(a === 'start') await startCount(($('#startDate') || {}).value || getTodayTW());
     else if(a === 'inc'){
       const v = cnt.vendors[S.cid], cell = (v.counts || {})[b.dataset.k] || {}, cur = isNum(cell.counted) ? +cell.counted : null, d = +b.dataset.d;
-      if(d < 0 && cur === null) return;
+      if(d < 0 && cur === null) return setCount(cnt, S.cid, b.dataset.k, 0);   // 未點按「－」＝這格沒東西
       const step = d === -1 && cur % 1 !== 0 ? -0.5 : d;   // 誤按 ＋½ 時，按「－」退回 0.5 就好，不要直接少 1
       await setCount(cnt, S.cid, b.dataset.k, Math.max(0, r3((cur || 0) + step)));
     }
@@ -1630,6 +1646,7 @@ document.addEventListener('change', async e => {
   try{
     if(el.id === 'mMonth'){ if(/^\d{4}-\d{2}$/.test(el.value)){ S.month = el.value; render(); } return; }
     // 日期欄打字途中會依序出現 0002、0020、0202 年：不採用、不改回欄位值（不然打不完），只在下方顯示紅字
+    if(el.id === 'invFile'){ S.invErr = ''; const e = $('#invErr'); if(e) e.textContent = ''; return; }   // 不重繪，不然剛選的檔案會被清掉
     if(el.id === 'invDate'){ const bad = Inv.validDate(el.value, getTodayTW()), box = $('#invDateErr'); if(box) box.textContent = bad; if(bad) return;
       S.invDate = el.value; S.invME = Inv.autoME(el.value); if(S.invPreview) S.invPreview.date = el.value; render(); return; }
     if(el.id === 'invME'){ S.invME = el.checked; render(); return; }
