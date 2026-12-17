@@ -93,6 +93,35 @@ def test_bug3_future_weeks_not_errors(page):
     assert '⏳' in t and '12 月還沒結束' in t
     assert page.locator('[data-act="m-lock"][disabled]').count() == 1, '還沒到的週仍然擋鎖定'
 
+# ---------- 優化 ----------
+def num_text(page):
+    return page.locator('[data-act="type"]').first.inner_text()
+
+def test_o7_minus_after_half_only_removes_half(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="1"]').first.click(); page.wait_for_timeout(150)
+    page.locator('[data-act="inc"][data-d="0.5"]').first.click(); page.wait_for_timeout(150)
+    assert num_text(page) == '1.5', num_text(page)
+    page.locator('[data-act="inc"][data-d="-1"]').first.click(); page.wait_for_timeout(150)
+    assert num_text(page) == '1', num_text(page)
+    page.locator('[data-act="inc"][data-d="-1"]').first.click(); page.wait_for_timeout(150)
+    assert num_text(page) == '0', num_text(page)
+
+def test_o8_unlock_explains_first(page):
+    go(page, 'history'); page.wait_for_timeout(300)
+    page.locator('[data-act="open"]').first.click()
+    go(page, 'confirm'); page.wait_for_selector('[data-act="unlock"]')
+    page.click('[data-act="unlock"]')
+    page.wait_for_selector('#sheet:not([hidden])')
+    assert '重新核對' in page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(200)
+    assert page.locator('[data-act="unlock"]').count() == 1, '取消後應該還是鎖定'
+
+def test_staff_view_no_errors(page):
+    page.wait_for_timeout(500)
+    assert '確認' not in [b.inner_text().strip() for b in page.locator('nav button').all()]
+test_staff_view_no_errors.query = 'demo=1&as=staff'
+
 TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
 
 if __name__ == '__main__':
