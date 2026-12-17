@@ -59,6 +59,8 @@ main{max-width:760px;margin:0 auto;padding:12px}
 .cell .meta{font-size:12px;color:#8795a1;height:18px;line-height:18px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .num{width:72px;min-width:72px;height:48px;border-radius:12px;border:2px solid var(--steel);background:#fff;font-size:24px;font-weight:900;cursor:pointer;padding:0 8px}
 .num.blank{border-style:dashed;color:#aab4bd;font-size:15px;font-weight:400}
+.num.macc{border-color:var(--warn);box-shadow:0 0 0 2px var(--warn)}
+.cell .who{font-size:11px;color:#aab4bd;height:16px;line-height:16px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .pm{width:44px;height:48px;flex:none;border-radius:12px;border:0;background:var(--steel);color:#fff;font-size:24px;font-weight:900;cursor:pointer}
 .pm.half{background:#6b8399;font-size:15px}
 .vsep{font-size:13px;color:var(--mute);margin:14px 2px 6px;font-weight:700}
@@ -115,7 +117,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-17-4';
+const VERSION = '2026-12-17-5';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').innerHTML = `<span class="vl">v${VERSION}</span><span class="vs">v${VERSION.slice(5)}</span>`;   // 手機上縮短，才不會被截掉
@@ -360,6 +362,14 @@ const Calc = {
     const d = Math.round((calc - last) / last * 100);
     return Math.abs(d) > pct ? d : null;
   },
+  // T4 日期要晚於這個倉最後一次已鎖定的盤點，否則歷史排序、「上次」比對會亂
+  afterLocked(d, counts, exceptId){
+    const last = (counts || []).filter(c => c.status === 'locked' && c.id !== exceptId).map(c => c.startDate).sort().pop();
+    return last && d <= last ? `日期要晚於上一次已鎖定的盤點（${last}）` : '';
+  },
+  // T6 每一格都沒有數字＝沒人點過（點了又清空也算）
+  vendorEmpty(v){ return !Object.values((v || {}).counts || {}).some(c => isNum((c || {}).counted)); },
+  countEmpty(cnt){ return Object.values((cnt || {}).vendors || {}).every(v => !['done', 'confirmed'].includes(v.status) && Calc.vendorEmpty(v)); },
   validHalf(x){ return isNum(x) && +x >= 0 && Math.abs(+x * 2 - Math.round(+x * 2)) < 1e-9; },
   // 庫存計算的廠商：這個收費項目改到「月結算」算，不在現場點數
   invOf(cfg, cid){ const i = (((cfg || {}).vendors || {})[cid] || {}).inv; return i && INV_METHODS[i.method] ? {group: 'goods', ...i, round: i.round || INV_METHODS[i.method].round} : null; },
@@ -395,7 +405,17 @@ const Inv = {
     if(!/^\d{4}-\d{2}-\d{2}$/.test(d || '')) return '日期格式不對';
     if(Math.abs(Inv.parse(d) - Inv.parse(today)) > 400 * 864e5) return `年份看起來不對（${d.slice(0, 4)} 年），請確認日期`;
     if(Inv.fmt(Inv.parse(d)) !== d) return '沒有這一天，請重新選日期';
+    if(d > Inv.addDays(today, 3)) return `日期不能晚於今天（${d.replace(/-/g, '/')} 還沒到），請確認年份`;   // T3 盤點和庫存不會發生在未來
     return '';
+  },
+  // T3 早於今天 60 天以上：多半是年份打錯，要再問一次
+  oldDate(d, today){ return d <= Inv.addDays(today, -60); },
+  // T1 庫存日期跟上方選的月份對不對得上：月初做上個月月結（勾月底庫存）是正常情況，不警告
+  monthHint(d, month, me){
+    const wM = Inv.fridayOf(d).slice(0, 7), meM = Inv.meMonthOf(d), n = m => +m.slice(5);
+    if(me && meM === month) return {warn: false, msg: wM === month ? '' : `週庫存算進 ${n(wM)} 月；月底庫存算進 ${n(meM)} 月 ✓`};
+    if(wM !== month) return {warn: true, msg: `這份會算進 ${n(wM)} 月，不是上面選的 ${n(month)} 月。日期沒選錯的話可以照常上傳。`};
+    return {warn: false, msg: ''};
   },
   // 庫存日期歸到「那週（週一～週日）的週五」
   fridayOf(d){ const dow = new Date(Inv.parse(d)).getUTCDay() || 7; return Inv.addDays(d, 5 - dow); },
@@ -604,14 +624,14 @@ function askNumber(title, value, {allowBlank = false, half = true, hint = ''} = 
     el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => b.dataset.x === 'ok' ? ok() : done(b.dataset.x === 'blank' ? null : undefined));
   });
 }
-function askDate(title, value){
+function askDate(title, value, check){
   return sheet(`<div class="title">${esc(title)}</div><input id="shIn" type="date" value="${esc(value || '')}" style="padding:10px;border:1px solid var(--line);border-radius:10px;font-size:16px">
     <div id="shErr" style="color:var(--bad);font-size:13px;min-height:1.2em"></div>
     <div class="row"><span class="grow"></span><button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">確定</button></div>`, (el, done) => {
     const inp = el.querySelector('#shIn');
     el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
       if(b.dataset.x !== 'ok') return done(undefined);
-      const bad = Inv.validDate(inp.value, getTodayTW()); if(bad) return el.querySelector('#shErr').textContent = bad;
+      const bad = Inv.validDate(inp.value, getTodayTW()) || (check ? check(inp.value) : ''); if(bad) return el.querySelector('#shErr').textContent = bad;
       done(inp.value);
     });
   });
@@ -659,7 +679,9 @@ async function setCount(cnt, cid, k, val){
     [`${C}.history`]: UNION({v: val, prev, by: w.by, name: w.byName, at: w.at}), lastCountAt: w.at};
   if(!cnt.firstCountAt) patch.firstCountAt = w.at;
   const st = v.status || 'none';
-  if(st === 'none') patch[`${P}.status`] = 'counting';
+  if(st === 'none' && val !== null) patch[`${P}.status`] = 'counting';
+  // T6 誤碰一格又清空：整家都空了就退回「未點」
+  if(st === 'counting' && val === null && Calc.vendorEmpty({counts: {...(v.counts || {}), [k]: {}}})) patch[`${P}.status`] = 'none';
   if(st === 'confirmed'){   // 確認後被修改：確認值不動，標黃等 Jay 處理
     patch[`${C}.changedAfterConfirm`] = true;
     if(!cell.changedAfterConfirm) patch[`${C}.macPrev`] = prev === null ? DEL : prev;
@@ -805,14 +827,17 @@ async function lockCount(cnt){
 async function delCount(cnt){
   let srv; try{ srv = await api.getServer(cnt.id); }catch(e){ return toast('連不上伺服器，請稍後再試：' + e.message, 5000); }
   if(!srv) return;
-  if(srv.firstCountAt || srv.status !== 'counting') return toast('已經有人點過了，不能刪除（可以改日期）', 5000);
+  if(srv.status !== 'counting' || !Calc.countEmpty(srv)) return toast('已經有人點過了，不能刪除（可以改日期）', 5000);
   if(!await confirmBox(`刪除 ${whName(cnt.wh)} ${cnt.startDate} 這次盤點？\n還沒有人點過，刪除後就像沒開始過。`, '刪除', true)) return;
   await api.deleteCount(cnt.id);
   S.viewId = null; S.view = 'home'; toast('已刪除這次盤點'); render();
 }
 async function redateCount(cnt){
-  const d = await askDate('改這次盤點的開始日期', cnt.startDate);
+  const d = await askDate('改這次盤點的開始日期', cnt.startDate, x => Calc.afterLocked(x, S.counts, cnt.id));
   if(!d || d === cnt.startDate) return;
+  if(!await askOld(d)) return;
+  const f = x => d.slice(0, 4) === cnt.startDate.slice(0, 4) ? Inv.md(x) : x.replace(/-/g, '/');
+  if(!await confirmBox(`改這次盤點的日期：${f(cnt.startDate)} → ${f(d)}？`, '改日期')) return;
   await write(cnt.id, {startDate: d, log: UNION({action: 'redate', note: `${cnt.startDate} → ${d}`, ...who()})});
   toast('已改日期'); render();
 }
@@ -827,9 +852,14 @@ async function unlockCount(cnt){
 }
 
 /* ================= 動作：開始盤點、增減廠商 ================= */
+// T3 離今天 60 天以上多半是年份打錯：再問一次
+async function askOld(d){
+  return !Inv.oldDate(d, getTodayTW()) || await confirmBox(`確定是 ${d.replace(/-/g, '/')} 嗎？\n離今天超過 60 天，常見是年份打錯。`, '日期沒錯', false, {cancelText: '我打錯了', cancelMain: true});
+}
 async function startCount(date){
   if(active()) return toast('這個倉已經有進行中的盤點');
-  const bad = Inv.validDate(date, getTodayTW()); if(bad) return toast(bad, 5000);
+  const bad = Inv.validDate(date, getTodayTW()) || Calc.afterLocked(date, S.counts, null); if(bad) return toast(bad, 5000);
+  if(!await askOld(date)) return;
   const vs = vendorsForWh(S.wh);
   if(!vs.length) return toast('這個倉還沒有啟用的廠商，請先到「設定」勾選', 5000);
   if(!await confirmBox({html: `在 <b style="color:var(--bad);font-size:18px">${esc(whName(S.wh))}</b> 開始 <b>${esc(date.replace(/-/g, '/'))}</b> 的盤點？\n會帶入 ${vs.length} 家廠商。`}, '開始盤點')) return;
@@ -1007,7 +1037,7 @@ function headCard(cnt){
     <span class="chip ${cnt.status === 'locked' ? 'c-locked' : 'c-counting'}">${cnt.status === 'locked' ? '已鎖定' : '盤點中'}</span></div>
     <div class="prog"><div style="width:${vs.length ? done / vs.length * 100 : 0}%"></div></div>
     <div class="row mute"><span class="grow">已點完 <b style="color:var(--ink);font-size:16px">${done}／${vs.length}</b> 家</span>${S.me.admin ? `<span>已確認 ${conf}／${vs.length}</span>` : ''}</div>
-    ${S.me.admin && cnt.status === 'counting' && !viewing ? `<div class="row" style="margin-top:6px;justify-content:flex-end;gap:6px"><button class="btn small ghost" style="padding:2px 10px;font-size:12px" data-act="redate">改日期</button>${cnt.firstCountAt ? '' : '<button class="btn small ghost" style="padding:2px 10px;font-size:12px;color:var(--bad)" data-act="del-count">刪除這次盤點</button>'}</div>` : ''}
+    ${S.me.admin && cnt.status === 'counting' && !viewing ? `<div class="row" style="margin-top:6px;justify-content:flex-end;gap:6px"><button class="btn small ghost" style="padding:2px 10px;font-size:12px" data-act="redate">改日期</button>${!Calc.countEmpty(cnt) ? '' : '<button class="btn small ghost" style="padding:2px 10px;font-size:12px;color:var(--bad)" data-act="del-count">刪除這次盤點</button>'}</div>` : ''}
   </div>`;
 }
 function macBanner(cnt){
@@ -1044,11 +1074,11 @@ function vVendor(cnt, vRaw){
   const rows = Calc.vtypes(cfg, v.cid).map(t => {
     const cell = (v.counts || {})[t.k] || {}, val = isNum(cell.counted) ? +cell.counted : null, last = pv ? Calc.eff((pv.counts || {})[t.k]) : null, u = Calc.unit(cfg, v.cid, t.k);
     // 資訊行固定一行高（v2：原本第一次點數會多出一行，把下面的列往下推）
-    const meta = [last !== null ? `上次 ${fmtN(last)}` : '', u !== 1 ? `×${fmtN(u)}` : '',
-      cell.updatedAt ? `${esc(cell.updatedByName || '')} ${fmtTime(cell.updatedAt).split(' ')[1]}` : '', cell.changedAfterConfirm ? '<span style="color:var(--warn)">確認後修改</span>' : ''].filter(Boolean).join('・');
-    return `<div class="cell"><div class="lbl"><b>${esc(t.name)}</b><div class="meta">${meta || '&nbsp;'}</div></div>
+    const meta = [last !== null ? `上次 ${fmtN(last)}` : '', u !== 1 ? `×${fmtN(u)}` : ''].filter(Boolean).join('・');
+    const whoTxt = cell.updatedAt ? `${esc(cell.updatedByName || '')} ${fmtTime(cell.updatedAt).split(' ')[1]} 點` : '';
+    return `<div class="cell"><div class="lbl"><b>${esc(t.name)}</b><div class="meta">${meta || '&nbsp;'}</div><div class="who">${whoTxt || '&nbsp;'}</div></div>
       <button class="pm" data-act="inc" data-k="${t.k}" data-d="-1" ${edit ? '' : 'disabled'}>－</button>
-      <button class="num ${val === null ? 'blank' : ''}" data-act="type" data-k="${t.k}" ${edit ? '' : 'disabled'}>${val === null ? '未點' : fmtN(val)}</button>
+      <button class="num ${val === null ? 'blank' : ''} ${cell.changedAfterConfirm ? 'macc' : ''}" ${cell.changedAfterConfirm ? 'title="確認後修改"' : ''} data-act="type" data-k="${t.k}" ${edit ? '' : 'disabled'}>${val === null ? '未點' : fmtN(val)}</button>
       <button class="pm" data-act="inc" data-k="${t.k}" data-d="1" ${edit ? '' : 'disabled'}>＋</button>
       <button class="pm half" data-act="inc" data-k="${t.k}" data-d="0.5" ${edit ? '' : 'disabled'}>＋½</button></div>`;
   }).join('');
@@ -1059,7 +1089,7 @@ function vVendor(cnt, vRaw){
   else if(v.status === 'done') foot = `<button class="btn ghost" data-act="reopen">重新點這家</button>`;
   else if(v.status === 'confirmed') foot = `<button class="btn ghost" data-act="reopen">修改這家（會通知管理員）</button>`;
   return `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-v="home">‹ 廠商列表</button><span class="grow"></span>${stChip(v)}</div>
-    <div class="card"><div class="title">${esc(v.name)}</div>
+    <div class="card"><div class="title">${esc(v.name)}<span class="mute" style="font-size:14px;font-weight:400">・${esc(whName(cnt.wh))}</span></div>
     ${v.doneByName ? `<div class="mute">點完：${esc(v.doneByName)} ${fmtTime(v.doneAt)}</div>` : ''}${rows}</div>${foot}`;
 }
 function vConfirm(cnt){
@@ -1088,7 +1118,7 @@ function vConfirm(cnt){
     const grpRows = groups.map(g => {
       const f = Calc.final(cnt, v, v.cid, g.k, cfg), lastCalc = pv ? Calc.calc(cfgFor(prev), pv, v.cid, g.k) : null, diff = lastCalc !== null && Math.abs(f.calc - lastCalc) >= th;
       const bc = lastCalc === null ? null : Calc.bigChange(f.calc, lastCalc, +((S.settings || DEFAULTS).confirmWarnPct ?? 50));
-      return `<tr class="${diff ? 'diff' : ''}"><td><b>${esc(g.name)}</b>${lastCalc !== null ? `<div class="mute">上次換算 ${fmtN(lastCalc)}</div>` : ''}${bc !== null ? `<div style="color:var(--bad);font-size:12px;font-weight:700">⚠ 比上次${bc > 0 ? '多' : '少'} ${Math.abs(bc)}%</div>` : ''}</td><td class="n">${fmtN(f.calc)}</td><td class="n">${f.sug}</td>
+      return `<tr class="${diff ? 'diff' : ''}"><td><b>${esc(g.name)}</b>${lastCalc !== null ? `<div class="mute">上次換算 ${fmtN(lastCalc)}</div>` : ''}${!['done', 'confirmed'].includes(v.status) ? (lastCalc !== null ? '<div class="mute" style="font-size:12px">還沒點</div>' : '') : bc !== null ? `<div style="color:var(--bad);font-size:12px;font-weight:700">⚠ 比上次${bc > 0 ? '多' : '少'} ${Math.abs(bc)}%</div>` : ''}</td><td class="n">${fmtN(f.calc)}</td><td class="n">${f.sug}</td>
         <td class="n">${edit ? `<button class="ed ${f.adjusted ? 'adj' : ''}" data-act="final" data-cid="${esc(v.cid)}" data-g="${g.k}">${fmtN(f.value)}</button>` : `<b>${fmtN(f.value)}</b>`}
         ${f.adjusted ? `<span class="badge b-adj">${esc(f.by || '管理員')} 調整過</span>` : ''}${f.stale ? `<span class="badge b-stale">建議值已變成 ${f.sug}</span>` : ''}</td></tr>
         ${edit ? `<tr class="${diff ? 'diff' : ''}"><td colspan="4" style="border-top:0;padding-top:0"><button class="btn small ghost" style="padding:2px 8px;font-size:12px" data-act="note" data-cid="${esc(v.cid)}" data-g="${g.k}">${f.note ? '備註：' + esc(f.note) : '＋備註'}</button></td></tr>`
@@ -1096,7 +1126,7 @@ function vConfirm(cnt){
     }).join('');
     const btn = locked ? '' : v.status === 'confirmed' ? `<button class="btn small ghost" data-act="unconfirm" data-cid="${esc(v.cid)}">取消確認</button>`
       : `<button class="btn small ${v.status === 'done' ? 'ok' : 'danger'}" data-act="confirm-v" data-cid="${esc(v.cid)}">${v.status === 'done' ? '確認這家' : '強制確認'}</button>`;
-    return `<div class="card"><div class="row"><b class="grow" style="font-size:17px">${isNum(v.order) && v.order >= 1 && v.order < 999 ? v.order + '. ' : ''}${esc(v.name)}</b>${stChip(v)}${btn}</div>
+    return `<div class="card"><div class="row"><b class="grow" style="font-size:17px">${isNum(v.order) && v.order >= 1 && v.order < 999 ? v.order + '. ' : ''}${esc(v.name)}</b>${stChip({...v, modifiedAfterConfirm: false})}${btn}</div>
       ${v.status !== 'done' && v.status !== 'confirmed' ? '<div class="mute" style="color:var(--bad)">還沒點完</div>' : ''}${v.forced ? '<div class="mute" style="color:var(--bad)">強制確認</div>' : ''}
       ${mac}
       <table><tr><th>位置</th><th class="n">點數</th>${prev ? '<th class="n">上次</th>' : ''}<th class="n">確認值</th></tr>${cellRows}</table>
@@ -1249,7 +1279,7 @@ function invParse(fileName, rows){
 }
 function vInvPreview(){
   const p = S.invPreview, vs = monthVendors(), C = p.parsed.col, L = i => i >= 0 ? XLSX.utils.encode_col(i) + ' 欄' : '（沒有）';
-  const fr = Inv.fridayOf(p.date), meM = Inv.meMonthOf(p.date);
+  const fr = Inv.fridayOf(p.date), meM = Inv.meMonthOf(p.date), meLocked = S.invME && (monthDoc(meM) || {}).status === 'locked', n = +meM.slice(5);
   const rows = vs.map(v => {
     const sg = p.map[v.cid] || '', vd = Inv.vendorData(p.parsed.byCust, sg, v.inv.method), table = S.sku[v.cid];
     if(v.inv.method === 'weekSku' && table === undefined) loadSku(v.cid);
@@ -1266,16 +1296,19 @@ function vInvPreview(){
   }).join('');
   return `<div class="card"><div class="title">檢查後再儲存</div><div class="mute">${esc(p.fileName)}・表頭在第 ${p.parsed.headerRow} 列</div>
     <div class="mute" style="margin:6px 0">欄位對應：客戶 → ${L(C.cust)}、庫存SKU → ${L(C.sku)}、是否組合庫存 → ${L(C.combo)}、手上庫存 → ${L(C.onHand)}、可售庫存 → ${L(C.sellable)}、品名 → ${L(C.name)}</div>
-    <div class="alert a-info" style="margin:6px 0">會存成 <b>${fr.slice(0, 4)}/${Inv.md(Inv.addDays(fr, -4))}–${Inv.md(fr)} 那週</b>的庫存${S.invME ? `，也當作 <b>${meM.slice(0, 4)} 年 ${+meM.slice(5)} 月月底庫存</b>` : ''}。</div>
+    <div class="row" style="margin:6px 0"><span class="grow">庫存日期 <b>${esc(p.date.replace(/-/g, '/'))}</b>${S.invME ? '・當月底庫存' : ''}</span><button class="btn small ghost" data-act="inv-cancel">日期選錯？回上一步</button></div>
+    <div class="alert a-info" style="margin:6px 0">會存成 <b>${fr.slice(0, 4)}/${Inv.md(Inv.addDays(fr, -4))}–${Inv.md(fr)} 那週</b>的庫存${S.invME && !meLocked ? `，也當作 <b>${meM.slice(0, 4)} 年 ${n} 月月底庫存</b>` : ''}。</div>
+    ${meLocked ? `<div class="alert a-warn" style="margin:6px 0">⚠ ${n} 月已鎖定，這份不會改變 ${n} 月的結果（要改請先解鎖 ${n} 月）</div>` : ''}
     <table><tr><th>廠商</th><th>SG 客戶名稱</th><th class="n">手上庫存</th><th class="n">本次單位</th></tr>${rows || '<tr><td colspan="4" class="mute">設定裡還沒有庫存計算的廠商</td></tr>'}</table>
     <div class="row" style="margin-top:10px"><span class="grow"></span><button class="btn small ghost" data-act="inv-cancel">取消</button><button class="btn small" data-act="inv-save" ${vs.length ? '' : 'disabled'}>儲存</button></div></div>`;
 }
 async function invSave(){
   const p = S.invPreview; if(!p) return;
   if(!navigator.onLine) return toast('儲存庫存單要在有網路時操作');
+  if(!await askOld(p.date)) return;
   const vs = monthVendors(), fr = Inv.fridayOf(p.date), meM = Inv.meMonthOf(p.date), w = who();
   const targets = [{id: `${S.wh}_W_${fr}`, kind: 'week', friday: fr, month: fr.slice(0, 7), label: `${Inv.md(fr)} 那週`}];
-  if(S.invME) targets.push({id: `${S.wh}_ME_${meM}`, kind: 'monthEnd', month: meM, label: `${+meM.slice(5)} 月月底庫存`});
+  if(S.invME && (monthDoc(meM) || {}).status !== 'locked') targets.push({id: `${S.wh}_ME_${meM}`, kind: 'monthEnd', month: meM, label: `${+meM.slice(5)} 月月底庫存`});
   for(const t of targets){ const md = monthDoc(t.month); if(md && md.status === 'locked') return toast(`${t.month} 已鎖定，不能再存「${t.label}」。要改的話請管理員先解鎖。`, 6000); }
   const old = [];
   for(const t of targets){ const d = await api.getInv(t.id); if(d) old.push(`${t.label}已經有資料（${d.byName || ''} ${fmtTime(d.at)} 上傳，${d.fileName || ''}）`); }
@@ -1290,7 +1323,7 @@ async function invSave(){
   const base = {wh: S.wh, invDate: p.date, fileName: p.fileName, by: w.by, byName: w.byName, at: w.at, vendors};
   for(const t of targets) await api.setInv(t.id, {...base, kind: t.kind, ...(t.kind === 'week' ? {friday: t.friday} : {month: t.month})});
   // 存完跳到相關的月份：有勾月底庫存就看上個月（通常是要月結的那個月），否則看這週所在的月份
-  S.invPreview = null; S.month = S.invME ? meM : fr.slice(0, 7);
+  S.invPreview = null; S.month = targets.some(t => t.kind === 'monthEnd') ? meM : fr.slice(0, 7);
   toast(old.length ? '已覆蓋並儲存' : `已儲存：${targets.map(t => t.label).join('、')}`, 4000); render();
 }
 
@@ -1396,7 +1429,7 @@ function vMonth(){
     <div class="row" style="margin-top:8px"><span>庫存日期</span><input id="invDate" type="date" value="${esc(S.invDate)}" style="padding:8px;border:1px solid var(--line);border-radius:10px;font-size:16px">
       <span class="mute">→ 算在 <b style="color:var(--ink)">${Inv.md(Inv.addDays(fr, -4))}–${Inv.md(fr)} 那週</b>，算進 <b style="color:var(--ink)">${+fr.slice(5, 7)} 月</b></span></div>
     <div id="invDateErr" style="color:var(--bad);font-size:13px"></div>
-    ${fr.slice(0, 7) !== month ? `<div style="color:var(--warn);font-size:13px">⚠ 這份會算進 ${+fr.slice(5, 7)} 月，不是上面選的 ${+month.slice(5)} 月。日期沒選錯的話可以照常上傳。</div>` : ''}
+    ${(h => h.msg ? `<div style="color:var(${h.warn ? '--warn' : '--info'});font-size:13px">${h.warn ? '⚠ ' : ''}${esc(h.msg)}</div>` : '')(Inv.monthHint(S.invDate, month, S.invME))}
     <label style="display:block;margin:8px 0"><input type="checkbox" id="invME" ${S.invME ? 'checked' : ''}> 也當作 <b>${+meM.slice(5)} 月月底庫存</b><span class="mute">（月底庫存÷係數的廠商用）</span></label>
     <div class="row"><input type="file" id="invFile" accept=".xlsx,.xls" class="grow"><button class="btn small sec" data-act="inv-read">讀取</button></div>
     <div id="invErr" style="color:var(--bad);font-size:13px">${S.invErr ? '✗ ' + esc(S.invErr) : ''}</div>
@@ -1443,7 +1476,7 @@ function vMonth(){
   return `<div class="card"><div class="row"><div class="grow"><div class="title">月結算</div><div class="mute">用庫存算單位的廠商（${esc(whName(S.wh))}）</div></div>
       <input id="mMonth" type="month" value="${esc(month)}" style="padding:8px;border:1px solid var(--line);border-radius:10px;font-size:16px">
       <span class="chip ${locked ? 'c-locked' : 'c-counting'}">${locked ? '已鎖定' : '未鎖定'}</span></div>
-      <div class="mute" style="margin-top:4px">算哪幾週：那週的週五落在這個月就算（${Inv.fridaysOf(month).map(Inv.md).join('、')}）。${admin ? '取消勾選就不算那週。' : ''}</div></div>`
+      <div class="mute" style="margin-top:4px">算哪幾週：那週的週五落在這個月就算（${Inv.fridaysOf(month).map(Inv.md).join('、')}）。${admin && !locked ? '取消勾選就不算那週。' : ''}</div></div>`
     + (S.invPreview ? vInvPreview() : upload)
     + (res.length ? res.map(vendorCard).join('') : `<div class="card mute">${admin ? '還沒有庫存計算的廠商。請到「設定」→ 廠商的「換算覆寫、工序對應」裡設定「庫存計算」。' : '還沒有庫存計算的廠商。'}</div>`)
     + projCard(res, locked, admin) + lockCard + fill;
@@ -1537,7 +1570,7 @@ function mExport(){
 }
 
 function showQR(){
-  const url = location.origin + location.pathname;
+  const url = location.origin + location.pathname + '?wh=' + encodeURIComponent(S.wh);   // T5 掃哪個倉的 QR 就進哪個倉
   let svg = '';
   try{ const q = qrcode(0, 'M'); q.addData(url); q.make(); svg = q.createSvgTag({cellSize: 6, margin: 2}); }catch(e){ svg = '<div class="mute">QR code 產生失敗</div>'; }
   sheet(`<div class="title">掃描開啟盤點頁</div><div style="text-align:center">${svg}</div><div class="mute" style="word-break:break-all;text-align:center">${esc(url)}</div>
@@ -1549,7 +1582,9 @@ function showQR(){
 }
 
 /* ================= 事件 ================= */
-function goView(v, nav){
+const leaveSettingsOk = () => !(S.view === 'settings' && S.dirty) || confirmBox('設定還沒儲存，要放棄修改嗎？', '放棄修改', true, {cancelText: '留在設定', cancelMain: true});
+async function goView(v, nav){
+  if(v !== 'settings' && !await leaveSettingsOk()) return;
   const cnt = viewCount();
   if(nav){ S.viewId = null; S.fromHistory = false; }
   S.view = v; if(v !== 'settings') S.dirty = false;
@@ -1561,20 +1596,21 @@ function goView(v, nav){
 function armBack(){ if(S.leaving || (history.state && history.state.sc === 'guard')) return; history.pushState({sc: 'guard'}, ''); }
 addEventListener('popstate', () => {
   if(sheet.close){ sheet.close(); armBack(); return; }
-  if(S.view === 'settings' && S.dirty){ toast('設定還沒儲存：要離開請先按「儲存」，或重新整理放棄修改', 4000); armBack(); return; }
+  if(S.view === 'settings' && S.dirty){ armBack(); goView('home', true); return; }   // goView 會先問要不要放棄修改
   if(S.view === 'vendor' || S.view === 'members' || S.view === 'log') goView('home');
   else if(S.fromHistory) goView('history', true);
   else if(S.view !== 'home') goView('home', true);
   else { S.leaving = true; history.back(); return; }
   armBack();
 });
+addEventListener('beforeunload', e => { if(S.view === 'settings' && S.dirty){ e.preventDefault(); e.returnValue = ''; } });
 // 設定頁的「專案」「已不在」折疊區：重繪後維持展開／收合
 document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.sec; if(k) (S.openSec = S.openSec || {})[k] = e.target.open; }, true);
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if(!b || b.disabled) return;
   const a = b.dataset.act, cnt = viewCount(), cid = b.dataset.cid;
   try{
-    if(a === 'go') goView(b.dataset.v, b.dataset.nav);
+    if(a === 'go') await goView(b.dataset.v, b.dataset.nav);
     else if(a === 'vendor'){ S.cid = cid; S.view = 'vendor'; render(); scrollTo(0, 0); }
     else if(a === 'open'){ S.viewId = b.dataset.id; S.fromHistory = true; S.view = 'home'; render(); scrollTo(0, 0); }
     else if(a === 'back-active'){ S.viewId = null; S.fromHistory = false; S.view = 'home'; render(); }
@@ -1728,7 +1764,7 @@ function fillWhSel(){
   if(S.me.admin) opts.push([TEST_WH, '🧪 測試倉']);
   sel.innerHTML = opts.map(([id, nm]) => `<option value="${esc(id)}" ${id === S.wh ? 'selected' : ''}>${esc(nm)}</option>`).join('');
   sel.hidden = false;
-  sel.onchange = () => { S.wh = sel.value; localStorage.setItem('sc_wh', S.wh); S.view = 'home'; subscribeCounts(); render(); };
+  sel.onchange = async () => { if(!await leaveSettingsOk()){ sel.value = S.wh; return; } S.dirty = false; S.wh = sel.value; localStorage.setItem('sc_wh', S.wh); S.view = 'home'; subscribeCounts(); render(); };
 }
 api.onAuth(async user => {
   if(!user){ S.me = null; return showLogin(); }
@@ -1746,8 +1782,11 @@ api.onAuth(async user => {
     S.month = +today.slice(8, 10) <= 10 ? Inv.prevMonth(today.slice(0, 7)) : today.slice(0, 7);
     $('#btnOut').hidden = false; $('#btnOut').onclick = async () => { if(await confirmBox('要登出嗎？', '登出')) api.logout(); };
     [S.customers, S.warehouses] = await Promise.all([api.customers(), api.warehouses()]);
-    const saved = localStorage.getItem('sc_wh');
-    S.wh = saved && (S.warehouses.some(w => w.id === saved) || (saved === TEST_WH && S.me.admin)) ? saved : defaultWh();
+    const okWh = id => id && (S.warehouses.some(w => w.id === id) || (id === TEST_WH && S.me.admin));
+    const qs = new URLSearchParams(location.search), urlWh = qs.get('wh'), saved = localStorage.getItem('sc_wh');
+    if(okWh(urlWh)) localStorage.setItem('sc_wh', urlWh);   // QR code 帶的倉優先，並記住
+    if(qs.has('wh')){ qs.delete('wh'); history.replaceState(history.state, '', location.pathname + (qs.toString() ? '?' + qs : '')); }   // 拿掉，之後換倉重新整理才不會被拉回去
+    S.wh = okWh(urlWh) ? urlWh : okWh(saved) ? saved : defaultWh();
     fillWhSel();
     api.watchSettings(d => { S.settingsLoaded = true; S.settingsExists = !!d; S.settings = d ? {...clone(DEFAULTS), ...d} : clone(DEFAULTS); render(); }, e => toast('讀取設定失敗：' + e.message, 6000));
     subscribeCounts();

@@ -19,6 +19,8 @@ def open_demo(browser, port, query='demo=1', width=1000):
     page.errors = []
     page.on('pageerror', lambda e: page.errors.append(str(e)))
     page.clock.set_fixed_time(TODAY)
+    # T12：SheetJS 改讀 tests/vendor 的本機檔，連不到 CDN 的環境也能測
+    page.route('**/xlsx.full.min.js', lambda r: r.fulfill(path=os.path.join(ROOT, 'tests', 'vendor', 'xlsx.full.min.js'), content_type='application/javascript'))
     page.goto(f'http://127.0.0.1:{port}/index.html?{query}')
     page.wait_for_selector('#app .card')
     return page
@@ -201,7 +203,9 @@ def test_n3_counted_cannot_delete_but_can_redate(page):
     page.click('[data-act="redate"]')
     page.wait_for_selector('#sheet:not([hidden]) input[type="date"]')
     page.fill('#sheet input[type="date"]', '2026-12-15')
-    page.click('#sheet [data-x="ok"]'); page.wait_for_timeout(500)
+    page.click('#sheet [data-x="ok"]'); page.wait_for_timeout(300)
+    assert '12/16 → 12/15' in page.inner_text('#sheet'), page.inner_text('#sheet')
+    page.click('#sheet [data-x="1"]'); page.wait_for_timeout(500)
     assert '2026-12-15 盤點' in page.inner_text('#app')
 
 # ---------- 第二輪 N2：手機返回鍵 ----------
@@ -344,6 +348,119 @@ def test_n18_hide_button_is_icon_with_tip(page):
 
 def test_n19_demo_banner(page):
     assert page.locator('#demoBar').count() == 1
+
+# ---------- 第三輪 ----------
+def redate_to(page, d):
+    page.click('[data-act="redate"]'); page.wait_for_selector('#sheet:not([hidden]) input[type="date"]')
+    page.fill('#sheet input[type="date"]', d); page.click('#sheet [data-x="ok"]'); page.wait_for_timeout(300)
+
+def test_t3_redate_next_year_blocked(page):
+    start_count(page)
+    redate_to(page, '2027-12-16')
+    assert '還沒到' in page.inner_text('#shErr')
+
+def test_t3_old_inventory_date_asks(page):
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    set_date(page, '#invDate', '2026-10-02')
+    page.click('[data-act="inv-demo"]'); page.wait_for_timeout(400)
+    page.click('[data-act="inv-save"]'); page.wait_for_selector('#sheet:not([hidden])')
+    assert '2026/10/02' in page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(300)
+    assert page.locator('[data-act="inv-save"]').count() == 1, '取消後還在預覽'
+
+def test_t3_start_future_blocked(page):
+    page.wait_for_selector('#startDate')
+    set_date(page, '#startDate', '2027-12-16')
+    page.click('[data-act="start"]'); page.wait_for_timeout(300)
+    assert '還沒到' in page.inner_text('#toast')
+
+def test_t4_redate_before_last_locked_blocked(page):
+    start_count(page)
+    redate_to(page, '2026-11-01')
+    t = page.inner_text('#shErr') if page.locator('#sheet:not([hidden])').count() else page.inner_text('#toast')
+    assert '2026-11-03' in t, t
+    assert page.evaluate("active().startDate") == '2026-12-16'
+
+def test_t1_month_start_previous_month_no_warning(page):
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    set_date(page, '#mMonth', '2026-11')
+    set_date(page, '#invDate', '2026-12-02')
+    t = page.inner_text('#app')
+    assert '不是上面選的' not in t
+    assert '月底庫存算進 11 月' in t
+
+def lock_nov(page):
+    page.evaluate("S.monthly = [...(S.monthly || []).filter(m => m.id !== mId('2026-11')), {id: mId('2026-11'), month: '2026-11', status: 'locked', lockedByName: '測試', lockedAt: Date.now()}]; render()")
+
+def test_t2_locked_month_preview_says_no_effect(page):
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    set_date(page, '#mMonth', '2026-11'); lock_nov(page)
+    assert '取消勾選就不算那週' not in page.inner_text('#app')
+    set_date(page, '#invDate', '2026-12-02')
+    page.click('[data-act="inv-demo"]'); page.wait_for_timeout(400)
+    t = page.inner_text('#app')
+    assert '11 月已鎖定' in t and '不會改變 11 月' in t, t[:800]
+
+def test_t5_qr_has_warehouse(page):
+    start_count(page)
+    page.click('[data-act="qr"]'); page.wait_for_selector('#sheet:not([hidden])')
+    assert 'wh=WXZ' in page.inner_text('#sheet')
+
+def test_t5_url_warehouse_wins(page):
+    assert page.eval_on_selector('#whSel', 'el => el.value') == 'WNJ'
+test_t5_url_warehouse_wins.query = 'demo=1&wh=WNJ'
+
+def test_t5_vendor_title_has_warehouse(page):
+    start_and_open_vendor(page)
+    assert '汐止倉' in page.locator('.card .title').first.inner_text()
+
+def test_t6_clear_after_misstap_can_still_delete(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="1"]').first.click(); page.wait_for_timeout(200)
+    page.locator('[data-act="type"]').first.click(); page.wait_for_selector('#sheet:not([hidden]) [data-x="blank"]')
+    page.click('#sheet [data-x="blank"]'); page.wait_for_timeout(300)
+    page.click('[data-act="go"][data-v="home"]'); page.wait_for_selector('[data-act="vendor"]')
+    assert page.locator('[data-act="del-count"]').count() == 1
+    assert '未點' in page.locator('[data-act="vendor"]').first.inner_text()
+
+def test_t7_leave_settings_unsaved_asks(page):
+    go(page, 'settings'); page.wait_for_selector('[data-set]')
+    page.locator('input[data-set][type="number"]').first.fill('7')
+    page.wait_for_timeout(100)
+    page.click('nav [data-act="go"][data-v="home"]'); page.wait_for_selector('#sheet:not([hidden])')
+    assert '還沒儲存' in page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(300)
+    assert page.locator('[data-act="save-settings"]').count() == 1, '取消就留在設定'
+    page.click('nav [data-act="go"][data-v="home"]'); page.wait_for_selector('#sheet:not([hidden])')
+    page.click('#sheet [data-x="1"]'); page.wait_for_timeout(300)
+    assert page.locator('[data-act="save-settings"]').count() == 0
+
+def test_t8_uncounted_vendor_no_red_percent(page):
+    start_count(page)
+    go(page, 'confirm'); page.wait_for_timeout(400)
+    t = page.inner_text('#app')
+    assert '比上次少 100%' not in t
+    assert '還沒點' in t
+
+def test_t9_mac_shown_once(page):
+    finish_first_vendor(page)
+    cid = page.evaluate("vList(active())[0].cid")
+    page.evaluate(f"window.demoUpdate(active().id, {{'vendors.{cid}.status': 'confirmed', 'vendors.{cid}.modifiedAfterConfirm': true}})"); page.wait_for_timeout(200)
+    go(page, 'confirm'); page.wait_for_timeout(400)
+    card = page.locator('.card', has=page.locator('[data-act="mac-accept"]')).first
+    assert card.inner_text().count('確認後被修改') == 1, card.inner_text()
+
+def test_t10_cell_meta_two_lines(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="1"]').first.click(); page.wait_for_timeout(200)
+    meta = page.locator('.cell .lbl').first.inner_text()
+    assert '・' not in meta.split('\n')[1] if '\n' in meta else True
+    assert page.locator('.cell .who').first.inner_text().endswith('點')
+
+def test_t11_preview_has_back_to_date(page):
+    go(page, 'month'); page.wait_for_selector('[data-act="inv-demo"]')
+    page.click('[data-act="inv-demo"]'); page.wait_for_timeout(400)
+    assert '日期選錯' in page.inner_text('#app')
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
 

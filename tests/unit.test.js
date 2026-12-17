@@ -104,3 +104,40 @@ test('N5：bigChange 換算跟上次差超過 % 才算', () => {
   assert.strictEqual(Calc.bigChange(5, 0, 50), null, '上次 0 沒有比例可比');
   assert.strictEqual(Calc.bigChange(5, null, 50), null);
 });
+
+/* ---------- 第三輪 ---------- */
+test('T3：盤點／庫存日期不能晚於今天＋3 天', () => {
+  assert.match(Inv.validDate('2027-12-17', '2026-12-17'), /未來|晚於/);
+  assert.match(Inv.validDate('2026-12-21', '2026-12-17'), /未來|晚於/);
+  assert.strictEqual(Inv.validDate('2026-12-20', '2026-12-17'), '');
+});
+test('T3：早於今天 60 天以上要再問', () => {
+  assert.strictEqual(Inv.oldDate('2025-12-20', '2026-12-17'), true);
+  assert.strictEqual(Inv.oldDate('2026-10-18', '2026-12-17'), true);
+  assert.strictEqual(Inv.oldDate('2026-10-19', '2026-12-17'), false);
+  assert.strictEqual(Inv.oldDate('2026-12-17', '2026-12-17'), false);
+});
+test('T4：日期要晚於最後一次已鎖定的盤點', () => {
+  const counts = [{id: 'a', status: 'locked', startDate: '2026-11-03'}, {id: 'b', status: 'locked', startDate: '2026-10-01'}, {id: 'c', status: 'counting', startDate: '2026-12-17'}];
+  assert.match(Calc.afterLocked('2025-12-20', counts, 'c'), /2026-11-03/);
+  assert.match(Calc.afterLocked('2026-11-03', counts, 'c'), /2026-11-03/);
+  assert.strictEqual(Calc.afterLocked('2026-11-04', counts, 'c'), '');
+  assert.strictEqual(Calc.afterLocked('2025-01-01', [], 'c'), '');
+});
+test('T6：所有格子都空才算沒人點過', () => {
+  assert.strictEqual(Calc.countEmpty({vendors: {}}), true);
+  assert.strictEqual(Calc.countEmpty({vendors: {x: {status: 'counting', counts: {a: {updatedAt: 1}}}}}), true, '點了又清空還是空的');
+  assert.strictEqual(Calc.countEmpty({vendors: {x: {status: 'counting', counts: {a: {counted: 0}}}}}), false, '0 也是點過');
+  assert.strictEqual(Calc.countEmpty({vendors: {x: {status: 'done', counts: {}}}}), false);
+  assert.strictEqual(Calc.vendorEmpty({counts: {a: {}, b: {counted: null}}}), true);
+  assert.strictEqual(Calc.vendorEmpty({counts: {a: {counted: 2}}}), false);
+});
+test('T1：月初做上個月月結，勾月底庫存且月份對就不警告', () => {
+  const h = Inv.monthHint('2026-12-02', '2026-11', true);
+  assert.strictEqual(h.warn, false);
+  assert.match(h.msg, /月底庫存算進 11 月/);
+  assert.doesNotMatch(h.msg, /不是上面選的/);
+  assert.strictEqual(Inv.monthHint('2026-12-02', '2026-11', false).warn, true, '沒勾月底庫存就是算到別月');
+  assert.strictEqual(Inv.monthHint('2026-11-28', '2026-12', false).warn, true);
+  assert.strictEqual(Inv.monthHint('2026-12-16', '2026-12', false).msg, '');
+});
