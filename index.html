@@ -64,6 +64,7 @@ main{max-width:760px;margin:0 auto;padding:12px}
 table{border-collapse:collapse;width:100%}
 th,td{padding:7px 6px;border-bottom:1px solid #e6eaee;text-align:left;font-size:14px;vertical-align:middle}
 th{font-size:12px;color:var(--mute);font-weight:700;white-space:nowrap}
+input.bad,select.bad{border-color:var(--bad)!important;background:var(--bad-bg)!important}
 td.n,th.n{text-align:right}
 .ed{border:1px solid var(--line);background:#fff;border-radius:8px;padding:5px 9px;min-width:48px;font-weight:700;cursor:pointer;font-size:15px}
 .ed.fix{border-color:var(--info);color:var(--info);background:var(--info-bg)}
@@ -108,7 +109,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-17-2';
+const VERSION = '2026-12-17-3';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').textContent = 'v' + VERSION + (DEMO ? ' 測試' : '');
@@ -205,6 +206,7 @@ function fireApi(){
     async getServer(id){ const d = await C(id).get({source: 'server'}); return d.exists ? {id: d.id, ...d.data()} : null; },
     async exists(id){ const d = await C(id).get(); return d.exists; },
     createCount(id, data){ return C(id).set(data); },
+    deleteCount(id){ return C(id).delete(); },
     update(id, patch){ return C(id).update(conv(patch)); },
     // 月結算：每週／月底庫存（space_inventory）、每月結果（space_monthly）、逐 SKU 換算的廠商用的換算表（space_count_settings/sku_{cid}）
     watchInv(wh, cb, err){ return db.collection('space_inventory').where('wh', '==', wh).onSnapshot(qs => cb(qs.docs.map(d => ({id: d.id, ...d.data()}))), err); },
@@ -288,6 +290,7 @@ function demoApi(){
     async getServer(id){ return clone(counts[id] || null); },
     async exists(id){ return !!counts[id]; },
     async createCount(id, data){ counts[id] = {id, ...clone(data)}; fireC(); },
+    async deleteCount(id){ delete counts[id]; fireC(); },
     async update(id, patch){ if(!counts[id]) throw new Error('not found'); applyPatch(counts[id], patch); fireC(); },
   }; }
   function merge(a, b){ for(const [k, v] of Object.entries(b)){ if(v && typeof v === 'object' && !Array.isArray(v) && a[k] && typeof a[k] === 'object') merge(a[k], v); else a[k] = v; } return a; }
@@ -318,6 +321,24 @@ const Calc = {
     if(cnt.status === 'locked' && isNum(f.value)) return {calc: isNum(f.calc) ? +f.calc : calc, sug: isNum(f.suggested) ? +f.suggested : sug, value: +f.value, adjusted: !!f.adjusted, by: f.adjustedByName || '', note: f.note || '', stale: false};
     const adjusted = !!f.adjusted && isNum(f.value);
     return {calc, sug, value: adjusted ? +f.value : sug, adjusted, by: adjusted ? f.adjustedByName || '' : '', note: f.note || '', stale: adjusted && isNum(f.suggestedAtSet) && +f.suggestedAtSet !== sug};
+  },
+  // 設定存檔前檢查（數字欄空白會是 null）：回傳 {errors: [{path, msg}], changes: ['棧板（商品）單位 1 → 0.5']}
+  SETTING_NUMS: {diffThreshold: '差異標色門檻', conflictMinutes: '覆蓋提醒分鐘數', invChangePct: '庫存變動提醒 %'},
+  checkSettings(st, old){
+    const errors = [], changes = [], bad = (path, msg) => errors.push({path, msg}), blank = x => x === null || x === undefined || x === '' || isNaN(+x);
+    for(const [k, t] of Object.entries(st.types || {})){
+      const nm = String(t.name || '').trim(), label = nm || k;
+      if(!nm) bad(`types.${k}.name`, '位置名稱不可以空白');
+      if(blank(t.unit)) bad(`types.${k}.unit`, `${label} 的單位是空白`);
+      else if(+t.unit < 0) bad(`types.${k}.unit`, `${label} 的單位不可以是負數`);
+      else if(t.enabled && !(+t.unit > 0)) bad(`types.${k}.unit`, `${label} 有啟用，單位要大於 0`);
+      if('order' in t && blank(t.order)) bad(`types.${k}.order`, `${label} 的排序是空白`);
+      const o = ((old || {}).types || {})[k];
+      if(o && !blank(t.unit) && +o.unit !== +t.unit) changes.push(`${label}單位 ${fmtN(o.unit)} → ${fmtN(t.unit)}`);
+    }
+    for(const [k, g] of Object.entries(st.groups || {})) if(!String(g.name || '').trim()) bad(`groups.${k}.name`, '收費項目名稱不可以空白');
+    for(const [k, label] of Object.entries(Calc.SETTING_NUMS)) if(k in st && (blank(st[k]) || +st[k] < 0)) bad(k, `${label}是空白或負數`);
+    return {errors, changes};
   },
   validHalf(x){ return isNum(x) && +x >= 0 && Math.abs(+x * 2 - Math.round(+x * 2)) < 1e-9; },
   // 庫存計算的廠商：這個收費項目改到「月結算」算，不在現場點數
@@ -539,7 +560,8 @@ addEventListener('online', showNet); addEventListener('offline', showNet);
 function sheet(html, onMount){
   return new Promise(res => {
     const el = $('#sheet'); el.innerHTML = `<div class="box">${html}</div>`; el.hidden = false;
-    const done = v => { el.hidden = true; el.innerHTML = ''; res(v); };
+    const done = v => { sheet.close = null; el.hidden = true; el.innerHTML = ''; res(v); };
+    sheet.close = () => done(undefined); armBack();
     el.onclick = e => { if(e.target === el) done(undefined); };
     onMount(el, done);
   });
@@ -560,6 +582,18 @@ function askNumber(title, value, {allowBlank = false, half = true, hint = ''} = 
     el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => b.dataset.x === 'ok' ? ok() : done(b.dataset.x === 'blank' ? null : undefined));
   });
 }
+function askDate(title, value){
+  return sheet(`<div class="title">${esc(title)}</div><input id="shIn" type="date" value="${esc(value || '')}" style="padding:10px;border:1px solid var(--line);border-radius:10px;font-size:16px">
+    <div id="shErr" style="color:var(--bad);font-size:13px;min-height:1.2em"></div>
+    <div class="row"><span class="grow"></span><button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">確定</button></div>`, (el, done) => {
+    const inp = el.querySelector('#shIn');
+    el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => {
+      if(b.dataset.x !== 'ok') return done(undefined);
+      const bad = Inv.validDate(inp.value, getTodayTW()); if(bad) return el.querySelector('#shErr').textContent = bad;
+      done(inp.value);
+    });
+  });
+}
 function askText(title, value){
   return sheet(`<div class="title">${esc(title)}</div><textarea id="shIn">${esc(value || '')}</textarea>
     <div class="row"><span class="grow"></span><button class="btn ghost small" data-x="cancel">取消</button><button class="btn small" data-x="ok">確定</button></div>`, (el, done) => {
@@ -567,9 +601,12 @@ function askText(title, value){
     el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => done(b.dataset.x === 'ok' ? inp.value.trim() : undefined));
   });
 }
-function confirmBox(msg, okText = '確定', danger = false){
-  return sheet(`<div class="msg">${esc(msg)}</div><div class="row"><span class="grow"></span><button class="btn ghost small" data-x="0">取消</button>
-    <button class="btn small ${danger ? 'danger' : ''}" data-x="1">${esc(okText)}</button></div>`, (el, done) => {
+// msg 可以是字串，或 {html}（已自行 esc 的內容）；cancelMain：取消鍵當主要（醒目）按鈕，避免反射性按到確定
+function confirmBox(msg, okText = '確定', danger = false, {cancelText = '取消', cancelMain = false} = {}){
+  const body = msg && msg.html ? msg.html : esc(msg);
+  const cancel = `<button class="btn small ${cancelMain ? '' : 'ghost'}" data-x="0">${esc(cancelText)}</button>`;
+  const ok = `<button class="btn small ${cancelMain ? 'ghost' : ''} ${danger ? 'danger' : ''}" data-x="1">${esc(okText)}</button>`;
+  return sheet(`<div class="msg">${body}</div><div class="row"><span class="grow"></span>${cancelMain ? ok + cancel : cancel + ok}</div>`, (el, done) => {
     el.querySelectorAll('[data-x]').forEach(b => b.onclick = () => done(b.dataset.x === '1'));
   });
 }
@@ -720,6 +757,21 @@ async function lockCount(cnt){
   await write(cnt.id, patch);
   toast('已鎖定'); S.viewId = cnt.id; S.view = 'fill'; render();
 }
+// 選錯倉或日期：還沒有人點過才能刪；點過了只能改日期
+async function delCount(cnt){
+  let srv; try{ srv = await api.getServer(cnt.id); }catch(e){ return toast('連不上伺服器，請稍後再試：' + e.message, 5000); }
+  if(!srv) return;
+  if(srv.firstCountAt || srv.status !== 'counting') return toast('已經有人點過了，不能刪除（可以改日期）', 5000);
+  if(!await confirmBox(`刪除 ${whName(cnt.wh)} ${cnt.startDate} 這次盤點？\n還沒有人點過，刪除後就像沒開始過。`, '刪除', true)) return;
+  await api.deleteCount(cnt.id);
+  S.viewId = null; S.view = 'home'; toast('已刪除這次盤點'); render();
+}
+async function redateCount(cnt){
+  const d = await askDate('改這次盤點的開始日期', cnt.startDate);
+  if(!d || d === cnt.startDate) return;
+  await write(cnt.id, {startDate: d, log: UNION({action: 'redate', note: `${cnt.startDate} → ${d}`, ...who()})});
+  toast('已改日期'); render();
+}
 async function unlockCount(cnt){
   const other = active();
   if(other && other.id !== cnt.id) return toast(`目前有進行中的盤點（${other.startDate}），要先鎖定它才能解鎖這一筆`, 5000);
@@ -736,6 +788,7 @@ async function startCount(date){
   const bad = Inv.validDate(date, getTodayTW()); if(bad) return toast(bad, 5000);
   const vs = vendorsForWh(S.wh);
   if(!vs.length) return toast('這個倉還沒有啟用的廠商，請先到「設定」勾選', 5000);
+  if(!await confirmBox({html: `在 <b style="color:var(--bad);font-size:18px">${esc(whName(S.wh))}</b> 開始 <b>${esc(date.replace(/-/g, '/'))}</b> 的盤點？\n會帶入 ${vs.length} 家廠商。`}, '開始盤點')) return;
   let id = `${S.wh}_${date}`, n = 2;
   while(await api.exists(id)) id = `${S.wh}_${date}_${n++}`;
   const w = who(), vendors = {};
@@ -888,7 +941,7 @@ function render(){
   if(S.persistFail) html = `<div class="alert a-warn">離線存檔沒有開啟（${esc(S.persistFail)}）：斷線時輸入的數字要等連線才會存，請不要關閉這頁。</div>` + html;
   app.innerHTML = html;
   scrollTo(0, y);
-  renderNav(); showNet();
+  renderNav(); showNet(); armBack();
 }
 function renderNav(){
   const n = $('#nav'), cur = S.fromHistory && ['home', 'vendor', 'confirm', 'fill', 'log'].includes(S.view) ? 'history' : S.view === 'vendor' ? 'home' : S.view;
@@ -910,6 +963,7 @@ function headCard(cnt){
     <span class="chip ${cnt.status === 'locked' ? 'c-locked' : 'c-counting'}">${cnt.status === 'locked' ? '已鎖定' : '盤點中'}</span></div>
     <div class="prog"><div style="width:${vs.length ? done / vs.length * 100 : 0}%"></div></div>
     <div class="row mute"><span class="grow">已點完 <b style="color:var(--ink);font-size:16px">${done}／${vs.length}</b> 家</span>${S.me.admin ? `<span>已確認 ${conf}／${vs.length}</span>` : ''}</div>
+    ${S.me.admin && cnt.status === 'counting' && !viewing ? `<div class="row" style="margin-top:6px;justify-content:flex-end;gap:6px"><button class="btn small ghost" style="padding:2px 10px;font-size:12px" data-act="redate">改日期</button>${cnt.firstCountAt ? '' : '<button class="btn small ghost" style="padding:2px 10px;font-size:12px;color:var(--bad)" data-act="del-count">刪除這次盤點</button>'}</div>` : ''}
   </div>`;
 }
 function macBanner(cnt){
@@ -996,7 +1050,7 @@ function vConfirm(cnt){
           : f.note ? `<tr><td colspan="4" class="mute" style="border-top:0;padding-top:0">${esc(f.note)}</td></tr>` : ''}`;
     }).join('');
     const btn = locked ? '' : v.status === 'confirmed' ? `<button class="btn small ghost" data-act="unconfirm" data-cid="${esc(v.cid)}">取消確認</button>`
-      : `<button class="btn small ${v.status === 'done' ? 'ok' : 'danger'}" data-act="confirm-v" data-cid="${esc(v.cid)}">✓ ${v.status === 'done' ? '已確認' : '強制確認'}</button>`;
+      : `<button class="btn small ${v.status === 'done' ? 'ok' : 'danger'}" data-act="confirm-v" data-cid="${esc(v.cid)}">${v.status === 'done' ? '確認這家' : '強制確認'}</button>`;
     return `<div class="card"><div class="row"><b class="grow" style="font-size:17px">${isNum(v.order) && v.order >= 1 && v.order < 999 ? v.order + '. ' : ''}${esc(v.name)}</b>${stChip(v)}${btn}</div>
       ${v.status !== 'done' && v.status !== 'confirmed' ? '<div class="mute" style="color:var(--bad)">還沒點完</div>' : ''}${v.forced ? '<div class="mute" style="color:var(--bad)">強制確認</div>' : ''}
       ${mac}
@@ -1034,7 +1088,7 @@ function vHistory(){
   }).join('') + '</div>';
 }
 function vLog(cnt){
-  const A = {start: '開始盤點', import: '紙本匯入', lock: '鎖定', unlock: '解鎖', 'add-vendor': '加入廠商', 'remove-vendor': '移除廠商', 'force-confirm': '強制確認', 'mac-accept': '確認後修改：採用新數字', 'mac-keep': '確認後修改：維持原確認值'};
+  const A = {start: '開始盤點', import: '紙本匯入', lock: '鎖定', unlock: '解鎖', 'add-vendor': '加入廠商', 'remove-vendor': '移除廠商', 'force-confirm': '強制確認', 'mac-accept': '確認後修改：採用新數字', 'mac-keep': '確認後修改：維持原確認值', redate: '改日期'};
   const list = (cnt.log || []).slice().sort((a, b) => (b.at || 0) - (a.at || 0));
   return `<div class="row" style="margin-bottom:8px"><button class="btn small ghost" data-act="go" data-v="home">‹ 返回</button></div><div class="card"><div class="title">操作紀錄</div><div class="loglist">` +
     (list.map(l => `<div><b>${esc(A[l.action] || l.action)}</b>${l.name ? ` ${esc(l.name)}` : ''}　<span class="mute">${esc(l.byName || l.by || '')} ${fmtTime(l.at)}</span>${l.note ? `<div class="mute">${esc(l.note)}</div>` : ''}</div>`).join('') || '<div class="mute">沒有紀錄</div>') + '</div></div>';
@@ -1072,7 +1126,7 @@ function vSettings(){
       <tr><td>差異標色門檻</td><td><input type="number" step="0.5" data-set="diffThreshold" value="${esc(st.diffThreshold ?? 1)}"></td></tr>
       <tr><td>覆蓋提醒（分鐘內被別人改過）</td><td><input type="number" data-set="conflictMinutes" value="${esc(st.conflictMinutes ?? 10)}"></td></tr>
       <tr><td>月結算：庫存比上週變動超過幾 % 要提醒</td><td><input type="number" data-set="invChangePct" value="${esc(st.invChangePct ?? 20)}"></td></tr></table>
-    <div class="row" style="margin-top:8px"><span class="grow mute">${S.dirty ? '有未儲存的修改' : ''}</span><button class="btn small" data-act="save-settings">儲存</button></div></div>
+    <div class="row" style="margin-top:8px"><span class="grow mute">${S.dirty ? '有未儲存的修改' : ''}</span><button class="btn small" data-act="save-settings">儲存</button></div><div id="setErr" style="color:var(--bad);font-size:13px"></div></div>
     <div class="card set"><div class="title">${esc(whName(realWh))} 的廠商</div>
     <div class="mute">名稱讀「客戶主檔」。勾選＝列入盤點；排序可以沿用紙本編號。換算覆寫空白＝用預設。</div>
     <div class="row" style="margin:8px 0"><button class="btn small sec" data-act="seed">貼上紙本名單自動對應</button></div>${seed}
@@ -1440,13 +1494,32 @@ function showQR(){
 }
 
 /* ================= 事件 ================= */
+function goView(v, nav){
+  const cnt = viewCount();
+  if(nav){ S.viewId = null; S.fromHistory = false; }
+  S.view = v; if(v !== 'settings') S.dirty = false;
+  if(v === 'home' && cnt) Object.keys(S.unlocked).forEach(k => k.startsWith(cnt.id) && delete S.unlocked[k]);
+  render(); scrollTo(0, 0);
+}
+// 手機返回鍵（Android 返回、iPhone 左滑）：App 只換畫面、網址不變，所以在歷史紀錄放一個「擋板」。
+// 按返回時先關對話框／鍵盤面板，再回上一層；已經在首頁才真的離開網頁。
+function armBack(){ if(S.leaving || (history.state && history.state.sc === 'guard')) return; history.pushState({sc: 'guard'}, ''); }
+addEventListener('popstate', () => {
+  if(sheet.close){ sheet.close(); armBack(); return; }
+  if(S.view === 'settings' && S.dirty){ toast('設定還沒儲存：要離開請先按「儲存」，或重新整理放棄修改', 4000); armBack(); return; }
+  if(S.view === 'vendor' || S.view === 'members' || S.view === 'log') goView('home');
+  else if(S.fromHistory) goView('history', true);
+  else if(S.view !== 'home') goView('home', true);
+  else { S.leaving = true; history.back(); return; }
+  armBack();
+});
 // 設定頁的「專案」「已不在」折疊區：重繪後維持展開／收合
 document.addEventListener('toggle', e => { const k = e.target.dataset && e.target.dataset.sec; if(k) (S.openSec = S.openSec || {})[k] = e.target.open; }, true);
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]'); if(!b || b.disabled) return;
   const a = b.dataset.act, cnt = viewCount(), cid = b.dataset.cid;
   try{
-    if(a === 'go'){ if(b.dataset.nav){ S.viewId = null; S.fromHistory = false; } S.view = b.dataset.v; if(S.view !== 'settings') S.dirty = false; if(S.view === 'home' && cnt) Object.keys(S.unlocked).forEach(k => k.startsWith(cnt.id) && delete S.unlocked[k]); render(); scrollTo(0, 0); }
+    if(a === 'go') goView(b.dataset.v, b.dataset.nav);
     else if(a === 'vendor'){ S.cid = cid; S.view = 'vendor'; render(); scrollTo(0, 0); }
     else if(a === 'open'){ S.viewId = b.dataset.id; S.fromHistory = true; S.view = 'home'; render(); scrollTo(0, 0); }
     else if(a === 'back-active'){ S.viewId = null; S.fromHistory = false; S.view = 'home'; render(); }
@@ -1473,6 +1546,8 @@ document.addEventListener('click', async e => {
     else if(a === 'mac-accept' || a === 'mac-keep') await resolveMac(cnt, cid, a === 'mac-accept');
     else if(a === 'lock') await lockCount(cnt);
     else if(a === 'unlock') await unlockCount(cnt);
+    else if(a === 'del-count') await delCount(cnt);
+    else if(a === 'redate') await redateCount(cnt);
     else if(a === 'member') await toggleVendorInCount(cnt, cid, b.dataset.on === '1');
     else if(a === 'export') exportXlsx(cnt);
     else if(a === 'qr') showQR();
@@ -1546,9 +1621,18 @@ async function saveSettingsForm(){
   document.querySelectorAll('[data-set]').forEach(el => {
     const ks = el.dataset.set.split('.'); let o = obj; for(let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
     const k = ks[ks.length - 1];
-    o[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? 0 : +el.value) : el.value;
+    o[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? (el.value === '' ? null : +el.value) : el.value;   // 空白＝null，交給檢查擋下（以前會變成 0）
   });
-  for(const [k, t] of Object.entries(obj.types)) if(!(t.unit >= 0)) return toast(`${t.name || k} 的單位不正確`);
+  document.querySelectorAll('[data-set].bad').forEach(el => el.classList.remove('bad'));
+  const chk = Calc.checkSettings(obj, S.settings || DEFAULTS), box = $("#setErr");
+  if(chk.errors.length){
+    chk.errors.forEach(e => { const el = document.querySelector(`[data-set="${e.path}"]`); if(el) el.classList.add('bad'); });
+    if(box) box.textContent = '沒有儲存：' + chk.errors.map(e => e.msg).join('、');
+    const first = document.querySelector('[data-set].bad'); if(first) first.focus();
+    return toast('有欄位要修正，紅框的地方', 4000);
+  }
+  if(box) box.textContent = '';
+  if(chk.changes.length && !await confirmBox(`${chk.changes.join('\n')}\n\n會影響之後所有換算（已鎖定的盤點不受影響）。確定要改嗎？`, '確定修改')) return;
   await api.setSettings(obj); S.settingsExists = true; S.dirty = false; toast('設定已儲存'); render();
 }
 

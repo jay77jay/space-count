@@ -1,6 +1,6 @@
 // 執行：node --test tests/unit.test.js
 const test = require('node:test'), assert = require('node:assert');
-const {Inv} = require('./load')();
+const {Inv, Calc} = require('./load')();
 
 test('Bug 2：validDate 擋掉打字途中的怪年份與格式錯誤', () => {
   for(const d of ['0002-12-20', '0020-12-20', '2062-12-20', '2026/12/16', '']) assert.ok(Inv.validDate(d, '2026-12-16'), `應該要擋：${d}`);
@@ -51,4 +51,38 @@ test('Bug 3：沒傳 today 時行為和原本一樣', () => {
   const r = Inv.month('2026-12', 'v', WD, twoWeeks, {}, {}, null, 30);
   assert.ok(has(r.block, '12/18'));
   assert.strictEqual((r.pending || []).length, 0);
+});
+
+// N1 設定檢查：空白、啟用的單位 0、名稱空白都要擋；單位有改要列出來
+const baseSt = () => ({
+  types: {pallet_goods: {name: '棧板（商品）', unit: 1, group: 'goods', enabled: true, order: 1}, rack_s: {name: '白色貨架 小', unit: 0.25, group: 'goods', enabled: false, order: 6}},
+  groups: {goods: {name: '商品倉儲'}, pack: {name: '包材倉儲'}}, diffThreshold: 1, conflictMinutes: 10, invChangePct: 20,
+});
+
+test('N1：單位清空（null）要擋，並指出是哪一格', () => {
+  const st = baseSt(); st.types.pallet_goods.unit = null;
+  const r = Calc.checkSettings(st, baseSt());
+  assert.strictEqual(r.errors.length, 1);
+  assert.strictEqual(r.errors[0].path, 'types.pallet_goods.unit');
+  assert.match(r.errors[0].msg, /棧板（商品）/);
+});
+
+test('N1：啟用的種類單位填 0 要擋；沒啟用的 0 可以', () => {
+  const a = baseSt(); a.types.pallet_goods.unit = 0;
+  assert.strictEqual(Calc.checkSettings(a, baseSt()).errors[0].path, 'types.pallet_goods.unit');
+  const b = baseSt(); b.types.rack_s.unit = 0;
+  assert.strictEqual(Calc.checkSettings(b, baseSt()).errors.length, 0);
+});
+
+test('N1：名稱、收費項目名稱、門檻清空都要擋', () => {
+  const st = baseSt(); st.types.pallet_goods.name = '  '; st.groups.pack.name = ''; st.diffThreshold = null;
+  const paths = Calc.checkSettings(st, baseSt()).errors.map(e => e.path).sort();
+  assert.deepStrictEqual([...paths], ['diffThreshold', 'groups.pack.name', 'types.pallet_goods.name']);
+});
+
+test('N1：單位有改要列出「舊 → 新」', () => {
+  const st = baseSt(); st.types.pallet_goods.unit = 0.5;
+  const r = Calc.checkSettings(st, baseSt());
+  assert.strictEqual(r.errors.length, 0);
+  assert.deepStrictEqual([...r.changes], ['棧板（商品）單位 1 → 0.5']);
 });

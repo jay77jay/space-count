@@ -26,9 +26,14 @@ def open_demo(browser, port, query='demo=1', width=1000):
 def go(page, v):
     page.click(f'nav [data-act="go"][data-v="{v}"]')
 
-def start_and_open_vendor(page):
+def start_count(page):
     page.click('[data-act="start"]')
+    page.wait_for_selector('#sheet:not([hidden]) [data-x="1"]', timeout=3000)
+    page.click('#sheet [data-x="1"]')
     page.wait_for_selector('[data-act="vendor"]')
+
+def start_and_open_vendor(page):
+    start_count(page)
     page.locator('[data-act="vendor"]').first.click()
     page.wait_for_selector('[data-act="done"]')
 
@@ -121,6 +126,109 @@ def test_staff_view_no_errors(page):
     page.wait_for_timeout(500)
     assert '確認' not in [b.inner_text().strip() for b in page.locator('nav button').all()]
 test_staff_view_no_errors.query = 'demo=1&as=staff'
+
+# ---------- 第二輪 N1：設定存檔檢查 ----------
+def settings_unit(page):
+    return page.evaluate("S.settings.types.pallet_goods.unit")
+
+def save_settings(page):
+    page.click('[data-act="save-settings"]'); page.wait_for_timeout(400)
+
+def test_n1_blank_unit_blocked(page):
+    go(page, 'settings'); page.wait_for_selector('[data-set="types.pallet_goods.unit"]')
+    page.fill('[data-set="types.pallet_goods.unit"]', '')
+    save_settings(page)
+    assert settings_unit(page) == 1, settings_unit(page)
+    assert page.locator('[data-set="types.pallet_goods.unit"].bad').count() == 1, '要標出是哪一格'
+    assert '單位是空白' in page.inner_text('#setErr')
+
+def test_n1_blank_name_and_zero_unit_blocked(page):
+    go(page, 'settings'); page.wait_for_selector('[data-set="types.pallet_goods.name"]')
+    page.fill('[data-set="types.pallet_goods.name"]', '')
+    page.fill('[data-set="types.rack_l.unit"]', '0')
+    save_settings(page)
+    assert page.evaluate("S.settings.types.pallet_goods.name") == '棧板（商品）'
+    assert page.evaluate("S.settings.types.rack_l.unit") == 1
+    assert page.locator('.bad').count() == 2
+
+def test_n1_unit_change_asks_first(page):
+    go(page, 'settings'); page.wait_for_selector('[data-set="types.pallet_goods.unit"]')
+    page.fill('[data-set="types.pallet_goods.unit"]', '0.5')
+    save_settings(page)
+    assert '1 → 0.5' in page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(300)
+    assert settings_unit(page) == 1
+    save_settings(page); page.click('#sheet [data-x="1"]'); page.wait_for_timeout(400)
+    assert settings_unit(page) == 0.5
+
+# ---------- 第二輪 N4 ----------
+def finish_first_vendor(page):
+    start_and_open_vendor(page)
+    for b in page.locator('[data-act="inc"][data-d="1"]').all():
+        b.click(); page.wait_for_timeout(80)
+    page.click('[data-act="done"]'); page.wait_for_selector('[data-act="vendor"]')
+
+def test_n4_unconfirmed_button_not_called_confirmed(page):
+    finish_first_vendor(page)
+    go(page, 'confirm'); page.wait_for_selector('[data-act="confirm-v"]')
+    card = page.locator('.card', has=page.locator('[data-act="confirm-v"]')).first
+    assert '已確認' not in card.inner_text(), card.inner_text()[:200]
+    assert '確認這家' in card.inner_text()
+
+# ---------- 第二輪 N3 ----------
+def test_n3_start_asks_first_and_cancel_creates_nothing(page):
+    page.wait_for_selector('[data-act="start"]')
+    page.click('[data-act="start"]')
+    page.wait_for_selector('#sheet:not([hidden])')
+    t = page.inner_text('#sheet')
+    assert '汐止倉' in t and '2026/12/16' in t and '家' in t, t
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(400)
+    assert page.locator('[data-act="vendor"]').count() == 0
+    assert not page.evaluate("!!active()")
+
+def test_n3_delete_when_nobody_counted(page):
+    start_count(page)
+    page.click('[data-act="del-count"]')
+    page.click('#sheet [data-x="1"]'); page.wait_for_timeout(500)
+    assert not page.evaluate("!!active()")
+    assert page.locator('[data-act="start"]').count() == 1
+
+def test_n3_counted_cannot_delete_but_can_redate(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="1"]').first.click(); page.wait_for_timeout(200)
+    page.click('[data-act="go"][data-v="home"]'); page.wait_for_selector('[data-act="vendor"]')
+    assert page.locator('[data-act="del-count"]').count() == 0
+    page.click('[data-act="redate"]')
+    page.wait_for_selector('#sheet:not([hidden]) input[type="date"]')
+    page.fill('#sheet input[type="date"]', '2026-12-15')
+    page.click('#sheet [data-x="ok"]'); page.wait_for_timeout(500)
+    assert '2026-12-15 盤點' in page.inner_text('#app')
+
+# ---------- 第二輪 N2：手機返回鍵 ----------
+def test_n2_back_from_vendor_goes_to_list(page):
+    url = page.url
+    start_and_open_vendor(page)
+    page.go_back(); page.wait_for_timeout(400)
+    assert page.url == url, page.url
+    assert page.locator('[data-act="vendor"]').count() > 0, '應該回到廠商列表'
+
+def test_n2_back_closes_sheet_first(page):
+    start_and_open_vendor(page)
+    page.click('[data-act="type"]'); page.wait_for_selector('#sheet:not([hidden])')
+    page.go_back(); page.wait_for_timeout(400)
+    assert page.locator('#sheet:not([hidden])').count() == 0, '返回鍵先關掉鍵盤面板'
+    assert page.locator('[data-act="done"]').count() == 1, '還在這家'
+
+def test_n2_back_from_other_tab_goes_home(page):
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    page.go_back(); page.wait_for_timeout(400)
+    assert page.locator('[data-act="start"]').count() == 1
+
+def test_n2_back_at_home_really_leaves(page):
+    start_and_open_vendor(page)
+    page.go_back(); page.wait_for_timeout(400)
+    page.go_back(); page.wait_for_timeout(800)
+    assert 'index.html' not in page.url, '首頁再按返回要能離開：' + page.url
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
 
