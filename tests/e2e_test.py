@@ -230,6 +230,54 @@ def test_n2_back_at_home_really_leaves(page):
     page.go_back(); page.wait_for_timeout(800)
     assert 'index.html' not in page.url, '首頁再按返回要能離開：' + page.url
 
+# ---------- 第二輪 N5–N8 防呆 ----------
+def type_cell(page, n, val):
+    page.locator('[data-act="type"]').nth(n).click(); page.wait_for_selector('#sheet:not([hidden]) #shIn')
+    page.fill('#shIn', val); page.click('#sheet [data-x="ok"]'); page.wait_for_timeout(300)
+
+def test_n5_big_number_asks(page):
+    start_and_open_vendor(page)
+    type_cell(page, 0, '999')
+    assert '999' in page.inner_text('#sheet') and '確定' in page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(300)
+    assert page.locator('[data-act="type"]').first.inner_text() == '未點'
+
+def big_vendor_ready(page):
+    start_and_open_vendor(page)
+    type_cell(page, 0, '999'); page.click('#sheet [data-x="1"]'); page.wait_for_timeout(300)
+    page.click('[data-act="done"]'); page.wait_for_timeout(300)
+    if page.locator('#sheet:not([hidden]) [data-x="1"]').count(): page.click('#sheet [data-x="1"]')
+    page.wait_for_selector('[data-act="vendor"]')
+    go(page, 'confirm'); page.wait_for_selector('[data-act="confirm-v"]')
+
+def test_n5_confirm_page_flags_big_change(page):
+    big_vendor_ready(page)
+    card = page.locator('.card', has=page.locator('[data-act="confirm-v"]')).first
+    assert '比上次' in card.inner_text(), card.inner_text()[:300]
+    card.locator('[data-act="confirm-v"]').click(); page.wait_for_selector('#sheet:not([hidden])')
+    assert '1002' in page.inner_text('#sheet') or '999' in page.inner_text('#sheet'), page.inner_text('#sheet')
+    page.click('#sheet [data-x="0"]'); page.wait_for_timeout(300)
+    assert page.evaluate("Object.values(active().vendors).filter(v => v.status === 'confirmed').length") == 0
+
+def test_n6_n7_force_and_lock_summary(page):
+    big_vendor_ready(page)
+    page.locator('[data-act="confirm-v"]').first.click(); page.click('#sheet [data-x="1"]'); page.wait_for_timeout(300)
+    page.locator('[data-act="confirm-v"]').first.click(); page.wait_for_selector('#sheet:not([hidden])')
+    assert '上次' in page.inner_text('#sheet'), '強制確認要寫出上次單位：' + page.inner_text('#sheet')
+    page.click('#sheet [data-x="1"]'); page.wait_for_timeout(300)
+    while page.locator('[data-act="confirm-v"]').count():
+        page.locator('[data-act="confirm-v"]').first.click(); page.click('#sheet [data-x="1"]'); page.wait_for_timeout(300)
+    page.click('[data-act="lock"]'); page.wait_for_selector('#sheet:not([hidden])')
+    t = page.inner_text('#sheet')
+    assert '強制確認' in t and '差很多' in t, t
+
+def test_n8_blank_confirm_main_button_is_go_back(page):
+    start_and_open_vendor(page)
+    page.locator('[data-act="inc"][data-d="1"]').first.click(); page.wait_for_timeout(200)
+    page.click('[data-act="done"]'); page.wait_for_selector('#sheet:not([hidden])')
+    main = page.locator('#sheet button:not(.ghost)')
+    assert main.count() == 1 and main.inner_text() == '回去點', main.all_inner_texts()
+
 TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
 
 if __name__ == '__main__':

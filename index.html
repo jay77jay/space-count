@@ -147,6 +147,7 @@ const DEFAULTS = {
   diffThreshold: 1,
   conflictMinutes: 10,
   invChangePct: 20,
+  countWarnMax: 50, countWarnTimes: 5, confirmWarnPct: 50,
   vendors: {},
 };
 // 紙本名單不寫在程式裡（公開 repo 不放客戶名稱），由管理員在設定頁貼上：每行「編號 名稱」
@@ -323,7 +324,7 @@ const Calc = {
     return {calc, sug, value: adjusted ? +f.value : sug, adjusted, by: adjusted ? f.adjustedByName || '' : '', note: f.note || '', stale: adjusted && isNum(f.suggestedAtSet) && +f.suggestedAtSet !== sug};
   },
   // 設定存檔前檢查（數字欄空白會是 null）：回傳 {errors: [{path, msg}], changes: ['棧板（商品）單位 1 → 0.5']}
-  SETTING_NUMS: {diffThreshold: '差異標色門檻', conflictMinutes: '覆蓋提醒分鐘數', invChangePct: '庫存變動提醒 %'},
+  SETTING_NUMS: {diffThreshold: '差異標色門檻', conflictMinutes: '覆蓋提醒分鐘數', invChangePct: '庫存變動提醒 %', countWarnMax: '單格上限', countWarnTimes: '上次的幾倍', confirmWarnPct: '確認時差異 %'},
   checkSettings(st, old){
     const errors = [], changes = [], bad = (path, msg) => errors.push({path, msg}), blank = x => x === null || x === undefined || x === '' || isNaN(+x);
     for(const [k, t] of Object.entries(st.types || {})){
@@ -339,6 +340,18 @@ const Calc = {
     for(const [k, g] of Object.entries(st.groups || {})) if(!String(g.name || '').trim()) bad(`groups.${k}.name`, '收費項目名稱不可以空白');
     for(const [k, label] of Object.entries(Calc.SETTING_NUMS)) if(k in st && (blank(st[k]) || +st[k] < 0)) bad(k, `${label}是空白或負數`);
     return {errors, changes};
+  },
+  // N5 點數暴增：超過上限，或是上次的好幾倍（上次 > 0）。回傳要問的話，沒問題回傳 ''
+  bigJump(val, last, st){
+    const max = +(st.countWarnMax ?? 50), times = +(st.countWarnTimes ?? 5);
+    if(!(val > max) && !(last > 0 && val >= last * times)) return '';
+    return `${last === null || last === undefined ? '' : `上次是 ${fmtN(last)}，`}這次 ${fmtN(val)}，確定嗎？`;
+  },
+  // 換算跟上次差幾 %（超過 pct 才回傳整數 %，否則 null；上次 0 或沒有上次不比）
+  bigChange(calc, last, pct){
+    if(!(last > 0)) return null;
+    const d = Math.round((calc - last) / last * 100);
+    return Math.abs(d) > pct ? d : null;
   },
   validHalf(x){ return isNum(x) && +x >= 0 && Math.abs(+x * 2 - Math.round(+x * 2)) < 1e-9; },
   // 庫存計算的廠商：這個收費項目改到「月結算」算，不在現場點數
@@ -626,6 +639,12 @@ async function setCount(cnt, cid, k, val){
     const ok = await confirmBox(`${cell.updatedByName || cell.updatedBy} 已在 ${fmtTime(cell.updatedAt)} 把這格改成 ${prev === null ? '空白' : fmtN(prev)}，要覆蓋成 ${val === null ? '空白' : fmtN(val)} 嗎？`, '覆蓋');
     if(!ok) return;
   }
+  // N5 數字暴增先問（越過門檻那一次才問，之後再按 ＋ 不會一直跳）
+  if(val !== null){
+    const st0 = S.settings || DEFAULTS, pl = prevLocked(cnt), last = pl ? Calc.eff((((pl.vendors || {})[cid] || {}).counts || {})[k]) : null;
+    const msg = Calc.bigJump(val, last, st0);
+    if(msg && !Calc.bigJump(prev ?? 0, last, st0) && !await confirmBox(`${((cfgFor(cnt).types || {})[k] || {}).name || ''}：${msg}`, '確定', false, {cancelText: '我打錯了', cancelMain: true})) return;
+  }
   const P = `vendors.${cid}`, C = `${P}.counts.${k}`, w = who();
   const patch = {[`${C}.counted`]: val === null ? DEL : val, [`${C}.updatedBy`]: w.by, [`${C}.updatedByName`]: w.byName, [`${C}.updatedAt`]: w.at,
     [`${C}.history`]: UNION({v: val, prev, by: w.by, name: w.byName, at: w.at}), lastCountAt: w.at};
@@ -652,7 +671,7 @@ async function markDone(cnt, cid){
   const cfg = cfgFor(srv), w = who(), P = `vendors.${cid}`, patch = {[`${P}.status`]: 'done', [`${P}.doneBy`]: w.by, [`${P}.doneByName`]: w.byName, [`${P}.doneAt`]: w.at, lastCountAt: w.at};
   // 還是空白的格子：先列出來問，確定都是 0 才補（以前直接補 0，漏點會少收錢）
   const blankTypes = Calc.vtypes(cfg, cid).filter(t => { const cell = (v.counts || {})[t.k]; return !cell || !isNum(cell.counted); });
-  if(blankTypes.length && !await confirmBox(`這幾格還沒點：${blankTypes.map(t => t.name).join('、')}\n\n確定都是 0 嗎？`, '都是 0，點完了')) return;
+  if(blankTypes.length && !await confirmBox(`這幾格還沒點：${blankTypes.map(t => t.name).join('、')}\n\n確定都是 0 嗎？`, '都是 0，點完了', false, {cancelText: '回去點', cancelMain: true})) return;
   const blanks = [];
   for(const t of blankTypes){   // 空白格補 0
     const C = `${P}.counts.${t.k}`; blanks.push(t.name);
@@ -698,9 +717,22 @@ async function setNote(cnt, cid, g){
   if(s === undefined) return;
   await write(cnt.id, {[`vendors.${cid}.final.${g}.note`]: s});
 }
+// 每個收費項目：這次換算、上次換算、差幾 %（超過設定才有 d）
+function vendorJumps(cnt, cid){
+  const v = cnt.vendors[cid], cfg = cfgFor(cnt), prev = prevLocked(cnt), pv = prev && (prev.vendors || {})[cid], pct = +((S.settings || DEFAULTS).confirmWarnPct ?? 50);
+  return Calc.vgroups(cfg, cid).map(g => {
+    const calc = Calc.calc(cfg, v, cid, g.k), last = pv ? Calc.calc(cfgFor(prev), pv, cid, g.k) : null;
+    return {name: g.name, calc, last, d: last === null ? null : Calc.bigChange(calc, last, pct)};
+  });
+}
+const jumpTxt = j => `${j.name} ${fmtN(j.last)} → ${fmtN(j.calc)}（${j.d > 0 ? '+' : ''}${j.d}%）`;
 async function confirmVendor(cnt, cid){
-  const v = cnt.vendors[cid], cfg = cfgFor(cnt), forced = v.status !== 'done';
-  if(forced && !await confirmBox(`${v.name} 還沒點完，要強制確認嗎？\n空白的格子會以 0 確認。`, '強制確認', true)) return;
+  const v = cnt.vendors[cid], cfg = cfgFor(cnt), forced = v.status !== 'done', js = vendorJumps(cnt, cid), big = js.filter(j => j.d !== null);
+  if(forced){
+    const lastTxt = js.filter(j => j.last !== null).map(j => `上次${j.name} ${fmtN(j.last)} 單位，強制確認後會變 ${fmtN(j.calc)}`).join('\n');
+    if(!await confirmBox(`${v.name} 還沒點完，要強制確認嗎？\n空白的格子會以 0 確認。${lastTxt ? '\n\n' + lastTxt : ''}`, '強制確認', true)) return;
+  }
+  else if(big.length && !await confirmBox(`${v.name} 跟上次差很多：\n${big.map(jumpTxt).join('\n')}\n\n確定數字沒錯，要確認嗎？`, '確認這家', false, {cancelText: '再看一下', cancelMain: true})) return;
   const w = who(), P = `vendors.${cid}`, patch = {[`${P}.status`]: 'confirmed', [`${P}.confirmedBy`]: w.by, [`${P}.confirmedByName`]: w.byName, [`${P}.confirmedAt`]: w.at, [`${P}.forced`]: forced};
   // 確認時把每格的有效值固定成確認值，之後同仁再改也不會自動變
   for(const t of Calc.vtypes(cfg, cid)){ const e = Calc.eff((v.counts || {})[t.k]); patch[`${P}.counts.${t.k}.confirmed`] = e === null ? 0 : e; }
@@ -737,7 +769,10 @@ async function lockCount(cnt){
   const bl = lockBlockers(cnt);
   if(bl.length) return toast(bl.join('\n'), 5000);
   if(!navigator.onLine) return toast('鎖定要在有網路時操作');
-  if(!await confirmBox(`鎖定 ${whName(cnt.wh)} ${cnt.startDate} 的盤點？\n鎖定後同仁不能再修改，換算設定會存一份快照。`, '鎖定')) return;
+  const forcedV = vList(cnt).filter(v => v.forced), bigV = vList(cnt).map(v => ({v, js: vendorJumps(cnt, v.cid).filter(j => j.d !== null)})).filter(x => x.js.length);
+  const sum = [forcedV.length ? `⚠ 強制確認 ${forcedV.length} 家：${forcedV.map(v => `${v.name}（${vendorJumps(cnt, v.cid).map(j => `${j.name} ${fmtN(j.calc)}`).join('、')}）`).join('、')}` : '',
+    bigV.length ? `⚠ 跟上次差很多 ${bigV.length} 家：${bigV.map(x => `${x.v.name} ${x.js.map(jumpTxt).join('、')}`).join('；')}` : ''].filter(Boolean).join('\n');
+  if(!await confirmBox(`${sum ? sum + '\n\n' : ''}鎖定 ${whName(cnt.wh)} ${cnt.startDate} 的盤點？\n鎖定後同仁不能再修改，換算設定會存一份快照。`, '鎖定')) return;
   const live = S.settings || DEFAULTS, old = cnt.settingsSnapshot || {}, vs = vList(cnt);
   const snap = {types: clone(old.types || live.types), groups: clone(old.groups || live.groups), vendors: {}, processNames: clone(old.processNames || {}), diffThreshold: live.diffThreshold ?? 1};
   for(const v of vs){
@@ -1043,7 +1078,8 @@ function vConfirm(cnt){
     }).join('');
     const grpRows = groups.map(g => {
       const f = Calc.final(cnt, v, v.cid, g.k, cfg), lastCalc = pv ? Calc.calc(cfgFor(prev), pv, v.cid, g.k) : null, diff = lastCalc !== null && Math.abs(f.calc - lastCalc) >= th;
-      return `<tr class="${diff ? 'diff' : ''}"><td><b>${esc(g.name)}</b>${lastCalc !== null ? `<div class="mute">上次換算 ${fmtN(lastCalc)}</div>` : ''}</td><td class="n">${fmtN(f.calc)}</td><td class="n">${f.sug}</td>
+      const bc = lastCalc === null ? null : Calc.bigChange(f.calc, lastCalc, +((S.settings || DEFAULTS).confirmWarnPct ?? 50));
+      return `<tr class="${diff ? 'diff' : ''}"><td><b>${esc(g.name)}</b>${lastCalc !== null ? `<div class="mute">上次換算 ${fmtN(lastCalc)}</div>` : ''}${bc !== null ? `<div style="color:var(--bad);font-size:12px;font-weight:700">⚠ 比上次${bc > 0 ? '多' : '少'} ${Math.abs(bc)}%</div>` : ''}</td><td class="n">${fmtN(f.calc)}</td><td class="n">${f.sug}</td>
         <td class="n">${edit ? `<button class="ed ${f.adjusted ? 'adj' : ''}" data-act="final" data-cid="${esc(v.cid)}" data-g="${g.k}">${fmtN(f.value)}</button>` : `<b>${fmtN(f.value)}</b>`}
         ${f.adjusted ? `<span class="badge b-adj">${esc(f.by || '管理員')} 調整過</span>` : ''}${f.stale ? `<span class="badge b-stale">建議值已變成 ${f.sug}</span>` : ''}</td></tr>
         ${edit ? `<tr class="${diff ? 'diff' : ''}"><td colspan="4" style="border-top:0;padding-top:0"><button class="btn small ghost" style="padding:2px 8px;font-size:12px" data-act="note" data-cid="${esc(v.cid)}" data-g="${g.k}">${f.note ? '備註：' + esc(f.note) : '＋備註'}</button></td></tr>`
@@ -1125,7 +1161,10 @@ function vSettings(){
     <table style="margin-top:8px">${groups.map(([gk, g]) => `<tr><td>收費項目名稱（${({pack: '包材', goods: '商品'})[gk] || esc(g.name)}）</td><td><input type="text" data-set="groups.${gk}.name" value="${esc(g.name)}"></td></tr>`).join('')}
       <tr><td>差異標色門檻</td><td><input type="number" step="0.5" data-set="diffThreshold" value="${esc(st.diffThreshold ?? 1)}"></td></tr>
       <tr><td>覆蓋提醒（分鐘內被別人改過）</td><td><input type="number" data-set="conflictMinutes" value="${esc(st.conflictMinutes ?? 10)}"></td></tr>
-      <tr><td>月結算：庫存比上週變動超過幾 % 要提醒</td><td><input type="number" data-set="invChangePct" value="${esc(st.invChangePct ?? 20)}"></td></tr></table>
+      <tr><td>月結算：庫存比上週變動超過幾 % 要提醒</td><td><input type="number" data-set="invChangePct" value="${esc(st.invChangePct ?? 20)}"></td></tr>
+      <tr><td>點數提醒：單格超過幾格要先問</td><td><input type="number" data-set="countWarnMax" value="${esc(st.countWarnMax ?? 50)}"></td></tr>
+      <tr><td>點數提醒：是上次的幾倍以上要先問</td><td><input type="number" step="0.5" data-set="countWarnTimes" value="${esc(st.countWarnTimes ?? 5)}"></td></tr>
+      <tr><td>確認提醒：換算跟上次差超過幾 % 標紅</td><td><input type="number" data-set="confirmWarnPct" value="${esc(st.confirmWarnPct ?? 50)}"></td></tr></table>
     <div class="row" style="margin-top:8px"><span class="grow mute">${S.dirty ? '有未儲存的修改' : ''}</span><button class="btn small" data-act="save-settings">儲存</button></div><div id="setErr" style="color:var(--bad);font-size:13px"></div></div>
     <div class="card set"><div class="title">${esc(whName(realWh))} 的廠商</div>
     <div class="mute">名稱讀「客戶主檔」。勾選＝列入盤點；排序可以沿用紙本編號。換算覆寫空白＝用預設。</div>
@@ -1617,7 +1656,8 @@ document.addEventListener('change', async e => {
   await setVendor(cid, patch);
 });
 async function saveSettingsForm(){
-  const st = clone(S.settings || DEFAULTS), obj = {types: st.types, groups: st.groups, diffThreshold: st.diffThreshold, conflictMinutes: st.conflictMinutes, invChangePct: st.invChangePct ?? 20};
+  const st = clone(S.settings || DEFAULTS), obj = {types: st.types, groups: st.groups, diffThreshold: st.diffThreshold, conflictMinutes: st.conflictMinutes, invChangePct: st.invChangePct ?? 20,
+    countWarnMax: st.countWarnMax ?? 50, countWarnTimes: st.countWarnTimes ?? 5, confirmWarnPct: st.confirmWarnPct ?? 50};
   document.querySelectorAll('[data-set]').forEach(el => {
     const ks = el.dataset.set.split('.'); let o = obj; for(let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
     const k = ks[ks.length - 1];

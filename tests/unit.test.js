@@ -86,3 +86,21 @@ test('N1：單位有改要列出「舊 → 新」', () => {
   assert.strictEqual(r.errors.length, 0);
   assert.deepStrictEqual([...r.changes], ['棧板（商品）單位 1 → 0.5']);
 });
+
+// N5 數字差很多：預設單格 > 50，或 ≥ 上次 5 倍（上次 > 0）
+const W5 = {countWarnMax: 50, countWarnTimes: 5};
+test('N5：bigJump 單格超過上限或是上次的好幾倍要提醒', () => {
+  assert.match(Calc.bigJump(999, 0, W5), /上次是 0，這次 999/);
+  assert.ok(Calc.bigJump(51, null, W5));
+  assert.ok(Calc.bigJump(10, 2, W5));
+  assert.strictEqual(Calc.bigJump(9, 2, W5), '');
+  assert.strictEqual(Calc.bigJump(50, 0, W5), '');
+  assert.strictEqual(Calc.bigJump(3, 0, W5), '', '上次 0 這次 3 不算暴增');
+});
+test('N5：bigChange 換算跟上次差超過 % 才算', () => {
+  assert.strictEqual(Calc.bigChange(1002, 2.5, 50), 39980);
+  assert.strictEqual(Calc.bigChange(0, 3.5, 50), -100);
+  assert.strictEqual(Calc.bigChange(3, 2.5, 50), null);
+  assert.strictEqual(Calc.bigChange(5, 0, 50), null, '上次 0 沒有比例可比');
+  assert.strictEqual(Calc.bigChange(5, null, 50), null);
+});
