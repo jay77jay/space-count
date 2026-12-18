@@ -96,7 +96,7 @@ def test_bug3_future_weeks_not_errors(page):
     assert '12/18 那週沒有上傳' not in t
     assert '還沒到' in t
     assert '12/11 那週沒有上傳' in t, '已經過了的週還是要當錯誤'
-    assert '目前 1／4 週' in t, '月平均要寫出目前幾週'
+    assert '目前 1／5 週' in t, '月平均要寫出目前幾週'
     assert '⏳' in t and '12 月還沒結束' in t
     assert page.locator('[data-act="m-lock"][disabled]').count() == 1, '還沒到的週仍然擋鎖定'
 
@@ -461,6 +461,42 @@ def test_t11_preview_has_back_to_date(page):
     go(page, 'month'); page.wait_for_selector('[data-act="inv-demo"]')
     page.click('[data-act="inv-demo"]'); page.wait_for_timeout(400)
     assert '日期選錯' in page.inner_text('#app')
+
+# ---------- 跨月週、應上傳日、提醒 ----------
+def test_w1_dec_has_five_weeks_with_due_days(page):
+    go(page, 'month'); page.wait_for_selector('#invDate'); page.wait_for_timeout(300)
+    t = page.inner_text('#app')
+    assert '12/28–1/1' in t and '12/24（四）要上傳' in t and '12/31（四）要上傳' in t, t[:900]
+    set_date(page, '#mMonth', '2027-01')
+    assert '12/28–1/1' not in page.inner_text('#app')
+
+def test_w2_upload_on_1231_counts_dec_and_month_end(page):
+    page.clock.set_fixed_time('2026-12-31T10:00:00+08:00'); page.reload(); page.wait_for_selector('#app .card')
+    page.wait_for_timeout(400)
+    assert '今天要上傳' in page.inner_text('#upCard') and '12 月月底庫存' in page.inner_text('#upCard')
+    page.click('#upCard [data-act="go"]'); page.wait_for_selector('#invDate')
+    assert page.is_checked('#invME'), '12/31 要自動勾月底庫存'
+    assert '不是上面選的' not in page.inner_text('#app')
+    page.click('[data-act="inv-demo"]'); page.wait_for_timeout(300)
+    page.click('[data-act="inv-save"]'); page.wait_for_timeout(600)
+    ids = page.evaluate("S.inv.filter(d => d.invDate === '2026-12-31').map(d => d.id).sort()")
+    assert ids == ['WXZ_ME_2026-12', 'WXZ_W_2027-01-01'], ids
+    assert page.evaluate("S.month") == '2026-12'
+    assert '今天要上傳' not in page.inner_text('#app')
+
+def test_w3_manual_untick_is_kept(page):
+    page.clock.set_fixed_time('2026-12-31T10:00:00+08:00'); page.reload(); page.wait_for_selector('#app .card')
+    go(page, 'month'); page.wait_for_selector('#invDate'); page.wait_for_timeout(300)
+    page.uncheck('#invME'); page.wait_for_timeout(200)
+    assert not page.is_checked('#invME')
+
+def test_w4_extra_off_day_moves_due(page):
+    go(page, 'settings'); page.wait_for_selector('[data-set="offDays"]')
+    page.fill('[data-set="offDays"]', '12/24'); page.click('[data-act="save-settings"]'); page.wait_for_timeout(300)
+    assert '放假日看不懂' in page.inner_text('#setErr')
+    page.fill('[data-set="offDays"]', '2026-12-24'); page.click('[data-act="save-settings"]'); page.wait_for_timeout(400)
+    go(page, 'month'); page.wait_for_selector('#invDate')
+    assert '12/23（三）要上傳' in page.inner_text('#app')
 
 TESTS = [v for k, v in list(globals().items()) if k.startswith('test_')]
 

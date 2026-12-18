@@ -24,7 +24,7 @@ test('Bug 3：還沒到的週放進 pending，不算錯誤', () => {
   assert.strictEqual(r.weeks.find(w => w.friday === '2026-12-18').missing, false);
   assert.strictEqual(r.value, 11.8);
   assert.strictEqual(r.used, 2);
-  assert.strictEqual(r.counted, 4);
+  assert.strictEqual(r.counted, 5);
 });
 
 test('Bug 3：已經過了的週沒資料，仍然擋住', () => {
@@ -140,4 +140,66 @@ test('T1：月初做上個月月結，勾月底庫存且月份對就不警告', 
   assert.strictEqual(Inv.monthHint('2026-12-02', '2026-11', false).warn, true, '沒勾月底庫存就是算到別月');
   assert.strictEqual(Inv.monthHint('2026-11-28', '2026-12', false).warn, true);
   assert.strictEqual(Inv.monthHint('2026-12-16', '2026-12', false).msg, '');
+});
+
+/* ---------- 跨月週歸屬、應上傳日、提醒 ---------- */
+// 期望值來自月曆：2026/12/25（五）、2027/1/1（五）、2027/4/30（五，勞動節補假）放假
+const list = x => [...x].join(',');
+test('週歸屬：週三在哪個月就算哪個月', () => {
+  assert.strictEqual(list(Inv.fridaysOf('2026-11')), '2026-11-06,2026-11-13,2026-11-20,2026-11-27');
+  assert.strictEqual(list(Inv.fridaysOf('2026-12')), '2026-12-04,2026-12-11,2026-12-18,2026-12-25,2027-01-01');
+  assert.strictEqual(list(Inv.fridaysOf('2027-01')), '2027-01-08,2027-01-15,2027-01-22,2027-01-29');
+  assert.strictEqual(Inv.monthOf('2027-01-01'), '2026-12');
+});
+test('週歸屬：三年內每一週剛好屬於一個月，不重複不漏', () => {
+  const all = [];
+  for(let y = 2026; y <= 2028; y++) for(let m = 1; m <= 12; m++) all.push(...Inv.fridaysOf(`${y}-${String(m).padStart(2, '0')}`));
+  for(let i = 1; i < all.length; i++) assert.strictEqual(all[i], Inv.addDays(all[i - 1], 7));
+});
+test('12/31 上傳算進 12 月，月平均除以 5', () => {
+  const docs = {'2026-12-04': wk(5000), '2026-12-11': wk(5000), '2026-12-18': wk(5000), '2026-12-25': wk(5000), '2027-01-01': wk(10000, '2026-12-31')};
+  const r = Inv.month('2026-12', 'v', WD, docs, {}, {}, null, 300, '2026-12-31');
+  assert.strictEqual(r.used, 5); assert.strictEqual(r.value, 12);
+  assert.strictEqual(r.block.length, 0); assert.strictEqual(r.pending.length, 0);
+  assert.strictEqual(Inv.monthHint('2026-12-31', '2026-12', true).msg, '');
+});
+test('應上傳日：平常週五，放假提前，跨月週用當月最後工作天', () => {
+  assert.strictEqual(Inv.dueOf('2026-12-18'), '2026-12-18');
+  assert.strictEqual(Inv.dueOf('2026-12-25'), '2026-12-24');
+  assert.strictEqual(Inv.dueOf('2027-01-01'), '2026-12-31');
+  assert.strictEqual(Inv.dueOf('2027-04-02'), '2027-03-31');
+  assert.strictEqual(Inv.dueOf('2027-04-30'), '2027-04-29');
+  assert.strictEqual(Inv.dueOf('2026-12-25', ['2026-12-24']), '2026-12-23', '公司另外放假');
+  assert.strictEqual(Inv.meDue('2026-12'), '2026-12-31');
+  assert.strictEqual(Inv.meDue('2026-11'), '2026-12-04', '月底是週一、二：跟著下一次的週庫存');
+});
+test('月底庫存自動勾選：當月最後工作天、1～5 號；已經有了就不再勾', () => {
+  assert.strictEqual(Inv.autoTick('2026-12-31', {}), true);
+  assert.strictEqual(Inv.autoTick('2026-12-18', {}), false);
+  assert.strictEqual(Inv.autoTick('2026-12-04', {}), true);
+  const has = {'2026-12': {invDate: '2026-12-31'}};
+  assert.strictEqual(Inv.autoTick('2027-01-04', has), false, '不能蓋掉 12/31 那份');
+  assert.strictEqual(Inv.autoTick('2026-12-31', has), true, '同一天重傳要一起更新');
+});
+test('上傳提醒：今天、明天、逾期、下一次', () => {
+  const W = f => Object.fromEntries(f.map(x => [x, {}])), o = {hasWeek: true, hasME: true, meDocs: {}, skip: () => false, locked: () => false};
+  const d3 = W(['2026-12-04', '2026-12-11', '2026-12-18']);
+  const t = (today, weekDocs, x = {}) => Inv.uploadTasks(today, {...o, weekDocs, ...x}).map(a => `${a.due}:${a.level}:${a.me || ''}`).join('|');
+  assert.strictEqual(t('2026-12-18', d3), '2026-12-24:next:');
+  assert.strictEqual(t('2026-12-23', d3), '2026-12-24:tomorrow:');
+  assert.strictEqual(t('2026-12-24', d3), '2026-12-24:today:');
+  assert.strictEqual(t('2026-12-28', d3), '2026-12-24:late:|2026-12-31:next:2026-12');
+  const d4 = W([...Object.keys(d3), '2026-12-25']);
+  assert.strictEqual(t('2026-12-31', d4), '2026-12-31:today:2026-12');
+  const d5 = W([...Object.keys(d4), '2027-01-01']);
+  assert.strictEqual(t('2026-12-31', d5), '2026-12-31:today:2026-12', '週庫存傳了但沒勾月底庫存，還要提醒');
+  assert.strictEqual(t('2027-01-02', d5, {meDocs: {'2026-12': {}}}), '2027-01-08:next:');
+  assert.strictEqual(t('2026-12-28', d3, {skip: f => f === '2026-12-25'}), '2026-12-31:next:2026-12', '取消勾選的週不催');
+  assert.strictEqual(t('2026-12-18', d3, {hasWeek: false}), '2026-12-31:next:2026-12', '只有月底庫存的廠商');
+  assert.strictEqual(t('2026-12-18', d3, {hasWeek: false, hasME: false}), '');
+});
+test('另外放假的日子：格式不對要擋', () => {
+  assert.strictEqual(list(Inv.parseDays('2026-12-24、2027/2/3').days), '2026-12-24,2027-02-03');
+  assert.strictEqual(list(Inv.parseDays('2026-02-30 abc').bad), '2026-02-30,abc');
+  assert.strictEqual(list(Inv.parseDays('').days), '');
 });

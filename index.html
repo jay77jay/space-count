@@ -117,7 +117,7 @@ details summary{cursor:pointer;color:var(--info);font-size:13px}
 
 <script>
 'use strict';
-const VERSION = '2026-12-17-5';
+const VERSION = '2026-12-18-1';
 const DEMO = new URLSearchParams(location.search).has('demo');
 const $ = s => document.querySelector(s);
 $('#ver').innerHTML = `<span class="vl">v${VERSION}</span><span class="vs">v${VERSION.slice(5)}</span>`;   // 手機上縮短，才不會被截掉
@@ -157,6 +157,7 @@ const DEFAULTS = {
   conflictMinutes: 10,
   invChangePct: 20,
   countWarnMax: 50, countWarnTimes: 5, confirmWarnPct: 50,
+  offDays: '',   // 國定假日以外、公司另外放假的日子
   vendors: {},
 };
 // 紙本名單不寫在程式裡（公開 repo 不放客戶名稱），由管理員在設定頁貼上：每行「編號 名稱」
@@ -348,6 +349,7 @@ const Calc = {
     }
     for(const [k, g] of Object.entries(st.groups || {})) if(!String(g.name || '').trim()) bad(`groups.${k}.name`, '收費項目名稱不可以空白');
     for(const [k, label] of Object.entries(Calc.SETTING_NUMS)) if(k in st && (blank(st[k]) || +st[k] < 0)) bad(k, `${label}是空白或負數`);
+    const od = Inv.parseDays(st.offDays); if(od.bad.length) bad('offDays', `放假日看不懂：${od.bad.join('、')}（格式 2026-12-24）`);
     return {errors, changes};
   },
   // N5 點數暴增：超過上限，或是上次的好幾倍（上次 > 0）。回傳要問的話，沒問題回傳 ''
@@ -412,15 +414,58 @@ const Inv = {
   oldDate(d, today){ return d <= Inv.addDays(today, -60); },
   // T1 庫存日期跟上方選的月份對不對得上：月初做上個月月結（勾月底庫存）是正常情況，不警告
   monthHint(d, month, me){
-    const wM = Inv.fridayOf(d).slice(0, 7), meM = Inv.meMonthOf(d), n = m => +m.slice(5);
+    const wM = Inv.monthOf(Inv.fridayOf(d)), meM = Inv.meMonthOf(d), n = m => +m.slice(5);
     if(me && meM === month) return {warn: false, msg: wM === month ? '' : `週庫存算進 ${n(wM)} 月；月底庫存算進 ${n(meM)} 月 ✓`};
     if(wM !== month) return {warn: true, msg: `這份會算進 ${n(wM)} 月，不是上面選的 ${n(month)} 月。日期沒選錯的話可以照常上傳。`};
     return {warn: false, msg: ''};
   },
   // 庫存日期歸到「那週（週一～週日）的週五」
   fridayOf(d){ const dow = new Date(Inv.parse(d)).getUTCDay() || 7; return Inv.addDays(d, 5 - dow); },
-  // 這個月要算的週：週五落在這個月就算
-  fridaysOf(month){ const out = []; let d = Inv.fridayOf(month + '-01'); if(d.slice(0, 7) < month) d = Inv.addDays(d, 7); while(d.slice(0, 7) === month){ out.push(d); d = Inv.addDays(d, 7); } return out; },
+  // 這一週（用週五代表）算哪個月：看週三。週三在哪個月，週一～週五就至少有 3 天在那個月，每週剛好屬於一個月
+  monthOf(friday){ return Inv.addDays(friday, -2).slice(0, 7); },
+  fridaysOf(month){ const out = []; let d = Inv.fridayOf(month + '-01'); if(Inv.monthOf(d) < month) d = Inv.addDays(d, 7); while(Inv.monthOf(d) === month){ out.push(d); d = Inv.addDays(d, 7); } return out; },
+  // 落在週一～週五的國定假日（含補假），內建到 2027/12/31；之後的年度公布後要補
+  HOLIDAYS: ['2026-12-25', '2027-01-01', '2027-02-04', '2027-02-05', '2027-02-08', '2027-02-09', '2027-02-10', '2027-03-01', '2027-04-05', '2027-04-06', '2027-04-30',
+    '2027-06-09', '2027-09-15', '2027-09-28', '2027-10-11', '2027-10-25', '2027-12-24', '2027-12-31'],
+  isOff(d, extra){ const dow = new Date(Inv.parse(d)).getUTCDay(); return dow === 0 || dow === 6 || Inv.HOLIDAYS.includes(d) || (extra || []).includes(d); },
+  // 設定頁「另外放假的日子」：用空白、逗號、頓號、換行分開
+  parseDays(txt){
+    const days = [], bad = [];
+    for(const t of String(txt || '').split(/[\s,，、;；]+/).filter(Boolean)){
+      const m = t.match(/^(\d{4})[-/](\d{1,2})[-/](\d{1,2})$/), d = m ? `${m[1]}-${m[2].padStart(2, '0')}-${m[3].padStart(2, '0')}` : '';
+      if(d && Inv.fmt(Inv.parse(d)) === d) days.push(d); else bad.push(t);
+    }
+    return {days, bad};
+  },
+  // 那週哪一天要上傳：所屬月份內最後一個上班日（平常是週五；週五放假就提前；跨到下個月的週用當月最後一個上班日）
+  dueOf(friday, extra){
+    for(let i = 0; i < 5; i++){ const d = Inv.addDays(friday, -i); if(d.slice(0, 7) <= Inv.monthOf(friday) && !Inv.isOff(d, extra)) return d; }
+    return friday;   // 整週都放假
+  },
+  lastWorkday(month, extra){ let d = Inv.addDays(Inv.addDays(month + '-28', 4).slice(0, 7) + '-01', -1); while(Inv.isOff(d, extra)) d = Inv.addDays(d, -1); return d; },
+  // 月底庫存哪一天傳：跟著最靠近月底的那次週庫存，不用多傳一次
+  meDue(month, extra){ return Inv.dueOf(Inv.fridayOf(Inv.lastWorkday(month, extra)), extra); },
+  // 選這個日期時要不要自動勾「也當作月底庫存」。已經有更接近月底的那份就不勾，以免蓋掉
+  autoTick(d, meDocs, extra){
+    const old = (meDocs || {})[Inv.meMonthOf(d)];
+    return d === Inv.lastWorkday(d.slice(0, 7), extra) || (Inv.autoME(d) && (!old || d <= old.invDate));
+  },
+  // 上傳提醒：逾期沒傳的＋下一次要傳的。level：late／today／tomorrow／next；me＝這次要當哪個月的月底庫存
+  uploadTasks(today, {weekDocs, meDocs, hasWeek, hasME, skip, locked, extra}){
+    const f0 = Inv.fridayOf(today), first = Object.keys(weekDocs).sort()[0] || f0, out = [];
+    const task = f => {
+      const due = Inv.dueOf(f, extra), week = hasWeek && !weekDocs[f] && !skip(f) && !locked(Inv.monthOf(f));
+      const me = hasME && [Inv.prevMonth(Inv.monthOf(f)), Inv.monthOf(f)].find(m => m >= Inv.monthOf(first) && Inv.meDue(m, extra) === due && !meDocs[m] && !locked(m));
+      return week || me ? {friday: f, due, week: !!week, me: me || ''} : null;
+    };
+    const from = Inv.addDays(f0, -56);   // 最多往回看 8 週；開始使用以前的週不催
+    for(let f = first < from ? from : first < f0 ? first : f0, i = 0; i < 20; f = Inv.addDays(f, 7), i++){
+      const t = task(f); if(!t) continue;
+      t.level = t.due < today ? 'late' : t.due === today ? 'today' : t.due === Inv.addDays(today, 1) ? 'tomorrow' : 'next';
+      out.push(t); if(t.level !== 'late') break;
+    }
+    return out;
+  },
   prevMonth(month){ const [y, m] = month.split('-').map(Number); return m === 1 ? `${y - 1}-12` : `${y}-${String(m - 1).padStart(2, '0')}`; },
   // 每月 1～5 號拉的庫存，預設當作上個月月底庫存
   autoME(d){ return +d.slice(8, 10) <= 5; },
@@ -475,13 +520,13 @@ const Inv = {
   },
   // 一家一個月的結果。weekDocs {週五: 文件}、meDocs {月份: 文件}、skip {週五: true}
   // today（選填，'YYYY-MM-DD'）：給了就把「還沒到的週」「還沒結束的月份」放進 pending（灰字、仍擋鎖定），不當成錯誤
-  month(month, cid, inv, weekDocs, meDocs, skip, table, pct, today){
+  month(month, cid, inv, weekDocs, meDocs, skip, table, pct, today, extra){
     const warn = [], info = [], block = [], pending = [], mode = inv.round;
     if(INV_METHODS[inv.method].div && !(+inv.divisor > 0)) block.push('還沒設定係數');
     if(inv.method === 'weekSku' && !table) block.push('還沒匯入換算表');
     if(inv.method === 'monthEnd'){
       const d = meDocs[month], vd = d && (d.vendors || {})[cid];
-      if(!d && today && today.slice(0, 7) <= month) pending.push(`${+month.slice(5)} 月還沒結束，月底庫存等下個月 1～5 號上傳`);
+      if(!d && today && (today.slice(0, 7) <= month || today <= Inv.meDue(month, extra))) pending.push(`${today.slice(0, 7) <= month ? `${+month.slice(5)} 月還沒結束，` : ''}月底庫存 ${Inv.md(Inv.meDue(month, extra))} 要上傳`);
       else if(!d) block.push(`${+month.slice(5)} 月月底庫存還沒上傳`);
       else if(!vd || !vd.found) block.push(vd && vd.unmapped ? '還沒設定 SG 客戶名稱對應' : `月底庫存單裡找不到這家（${(vd && vd.sgName) || ''}）`);
       const r = Inv.rawOf(inv, vd, table);
@@ -490,17 +535,17 @@ const Inv = {
     const weeks = [];
     let prev = null;
     for(const f of Inv.fridaysOf(month)){
-      const d = weekDocs[f], vd = d && (d.vendors || {})[cid], off = !!skip[f], mon = Inv.addDays(f, -4);
-      const w = {friday: f, off, invDate: d ? d.invDate : null, qty: vd && vd.found ? vd.qty : null, raw: null, value: null, unmatched: [], missing: false};
+      const d = weekDocs[f], vd = d && (d.vendors || {})[cid], off = !!skip[f], mon = Inv.addDays(f, -4), due = Inv.dueOf(f, extra);
+      const w = {friday: f, due, off, invDate: d ? d.invDate : null, qty: vd && vd.found ? vd.qty : null, raw: null, value: null, unmatched: [], missing: false};
       const r = Inv.rawOf(inv, vd, table);
       if(r){ w.raw = r6(r.raw); w.value = Inv.round(r.raw, mode); w.unmatched = r.unmatched; }
       if(!off){
-        if(!d && today && f >= today){ w.future = true; pending.push(`${Inv.md(f)} 那週還沒到（週五 ${Inv.md(f)} 之後再上傳）`); }
+        if(!d && today && f >= today){ w.future = true; pending.push(`${Inv.md(f)} 那週還沒到（${Inv.md(due)} 要上傳）`); }
         else if(!d){ w.missing = true; block.push(`${Inv.md(f)} 那週沒有上傳庫存單（不算這週的話請取消勾選）`); }
         else if(!vd || !vd.found){ w.missing = true; block.push(vd && vd.unmapped ? `${Inv.md(f)}：還沒設定 SG 客戶名稱對應` : `${Inv.md(f)} 的庫存單裡找不到這家`); }
         if(w.unmatched.length) warn.push(`${Inv.md(f)} 有 ${w.unmatched.length} 個 SKU 有庫存，但換算表沒設定（請在佔倉工具設定後重新匯入）`);
         if(prev && prev.raw > 0 && w.raw !== null && Math.abs(w.raw - prev.raw) / prev.raw * 100 > pct) warn.push(`${Inv.md(f)} 比上一週變動 ${Math.round((w.raw - prev.raw) / prev.raw * 100)}%`);
-        if(mon.slice(0, 7) < month) info.push(`${Inv.md(f)} 那週從 ${Inv.md(month + '-01')} 開始（不滿一週），照規則仍算一整週；不想算的話請取消勾選`);
+        if(mon.slice(0, 7) !== f.slice(0, 7)) info.push(`${Inv.md(mon)}–${Inv.md(f)} 跨月，週一到週五有 ${[0, 1, 2, 3, 4].filter(i => Inv.addDays(mon, i).slice(0, 7) === month).length} 天在 ${+month.slice(5)} 月，算 ${+month.slice(5)} 月一整週；不想算的話請取消勾選`);
         if(w.raw !== null) prev = w;
       }
       weeks.push(w);
@@ -1011,7 +1056,7 @@ function render(){
   else if(S.view === 'settings' && S.me.admin) html = vSettings();
   else if(S.view === 'members' && cnt && S.me.admin) html = vMembers(cnt);
   else if(S.view === 'log' && cnt) html = vLog(cnt);
-  else { S.view = S.view === 'vendor' || S.view === 'confirm' || S.view === 'fill' || S.view === 'members' || S.view === 'log' ? 'home' : S.view; html = vHome(cnt); }
+  else { S.view = S.view === 'vendor' || S.view === 'confirm' || S.view === 'fill' || S.view === 'members' || S.view === 'log' ? 'home' : S.view; html = (S.fromHistory ? '' : uploadCard(false)) + vHome(cnt); }
   if(S.persistFail) html = `<div class="alert a-warn">離線存檔沒有開啟（${esc(S.persistFail)}）：斷線時輸入的數字要等連線才會存，請不要關閉這頁。</div>` + html;
   app.innerHTML = html;
   scrollTo(0, y);
@@ -1204,7 +1249,8 @@ function vSettings(){
       <tr><td>月結算：庫存比上週變動超過幾 % 要提醒</td><td><input type="number" data-set="invChangePct" value="${esc(st.invChangePct ?? 20)}"></td></tr>
       <tr><td>點數提醒：單格超過幾格要先問</td><td><input type="number" data-set="countWarnMax" value="${esc(st.countWarnMax ?? 50)}"></td></tr>
       <tr><td>點數提醒：是上次的幾倍以上要先問</td><td><input type="number" step="0.5" data-set="countWarnTimes" value="${esc(st.countWarnTimes ?? 5)}"></td></tr>
-      <tr><td>確認提醒：換算跟上次差超過幾 % 標紅</td><td><input type="number" data-set="confirmWarnPct" value="${esc(st.confirmWarnPct ?? 50)}"></td></tr></table>
+      <tr><td>確認提醒：換算跟上次差超過幾 % 標紅</td><td><input type="number" data-set="confirmWarnPct" value="${esc(st.confirmWarnPct ?? 50)}"></td></tr>
+      <tr><td>庫存上傳：公司另外放假的日子<div class="mute">遇到會把上傳日提前。國定假日已經內建到 2027/12/31，不用填。例如 2026-12-24，多天用逗號分開。</div></td><td><input type="text" data-set="offDays" value="${esc(st.offDays || '')}"></td></tr></table>
     <div class="row" style="margin-top:8px"><span class="grow mute">${S.dirty ? '有未儲存的修改' : ''}</span><button class="btn small" data-act="save-settings">儲存</button></div><div id="setErr" style="color:var(--bad);font-size:13px"></div></div>
     <div class="card set"><div class="title">${esc(whName(realWh))} 的廠商</div>
     <div class="mute">名稱讀「客戶主檔」。勾選＝列入盤點；排序可以沿用紙本編號。換算覆寫空白＝用預設。</div>
@@ -1307,7 +1353,7 @@ async function invSave(){
   if(!navigator.onLine) return toast('儲存庫存單要在有網路時操作');
   if(!await askOld(p.date)) return;
   const vs = monthVendors(), fr = Inv.fridayOf(p.date), meM = Inv.meMonthOf(p.date), w = who();
-  const targets = [{id: `${S.wh}_W_${fr}`, kind: 'week', friday: fr, month: fr.slice(0, 7), label: `${Inv.md(fr)} 那週`}];
+  const targets = [{id: `${S.wh}_W_${fr}`, kind: 'week', friday: fr, month: Inv.monthOf(fr), label: `${Inv.md(fr)} 那週`}];
   if(S.invME && (monthDoc(meM) || {}).status !== 'locked') targets.push({id: `${S.wh}_ME_${meM}`, kind: 'monthEnd', month: meM, label: `${+meM.slice(5)} 月月底庫存`});
   for(const t of targets){ const md = monthDoc(t.month); if(md && md.status === 'locked') return toast(`${t.month} 已鎖定，不能再存「${t.label}」。要改的話請管理員先解鎖。`, 6000); }
   const old = [];
@@ -1323,7 +1369,7 @@ async function invSave(){
   const base = {wh: S.wh, invDate: p.date, fileName: p.fileName, by: w.by, byName: w.byName, at: w.at, vendors};
   for(const t of targets) await api.setInv(t.id, {...base, kind: t.kind, ...(t.kind === 'week' ? {friday: t.friday} : {month: t.month})});
   // 存完跳到相關的月份：有勾月底庫存就看上個月（通常是要月結的那個月），否則看這週所在的月份
-  S.invPreview = null; S.month = targets.some(t => t.kind === 'monthEnd') ? meM : fr.slice(0, 7);
+  S.invPreview = null; S.meTouched = false; S.month = targets.some(t => t.kind === 'monthEnd') ? meM : Inv.monthOf(fr);
   toast(old.length ? '已覆蓋並儲存' : `已儲存：${targets.map(t => t.label).join('、')}`, 4000); render();
 }
 
@@ -1358,7 +1404,27 @@ async function importSku(cid, file){
 /* ================= 月結算：每月結果 ================= */
 const mId = month => `${S.wh}_${month}`;
 const monthDoc = month => (S.monthly || []).find(m => m.month === month) || null;
+const offDays = () => Inv.parseDays((S.settings || DEFAULTS).offDays).days;
 function invIndex(){ const w = {}, me = {}; for(const d of S.inv || []){ if(d.kind === 'week') w[d.friday] = d; else if(d.kind === 'monthEnd') me[d.month] = d; } return {w, me}; }
+// 預設勾不勾「也當作月底庫存」；使用者自己點過就不再改
+const syncME = () => { if(S.invDate && S.inv && !S.invPreview && !S.meTouched) S.invME = Inv.autoTick(S.invDate, invIndex().me, offDays()); };
+const WD_TXT = d => '日一二三四五六'[new Date(Inv.parse(d)).getUTCDay()];
+// 上傳庫存單的提醒。盤點首頁只在今天、明天、逾期時出現；月結算頁固定顯示下一次是哪天
+function uploadCard(always){
+  if(S.inv === null || S.monthly === null) return '';
+  const vs = monthVendors(), {w, me} = invIndex(), lockedM = m => (monthDoc(m) || {}).status === 'locked';
+  const ts = Inv.uploadTasks(getTodayTW(), {weekDocs: w, meDocs: me, hasWeek: vs.some(v => v.inv.method !== 'monthEnd'), hasME: vs.some(v => v.inv.method === 'monthEnd'),
+    skip: f => !!((monthDoc(Inv.monthOf(f)) || {}).skip || {})[f], locked: lockedM, extra: offDays()}).filter(t => always || t.level !== 'next');
+  if(!ts.length) return '';
+  const line = t => {
+    const day = `${Inv.md(t.due)}（${WD_TXT(t.due)}）`, wkTxt = `${Inv.md(Inv.addDays(t.friday, -4))}–${Inv.md(t.friday)} 那週`, n = +t.me.slice(5);
+    const what = [t.week ? `${wkTxt}的庫存` : '', t.me ? `${n} 月月底庫存` : ''].filter(Boolean).join('＋');
+    const why = t.due === t.friday ? '' : t.due.slice(0, 7) !== t.friday.slice(0, 7) ? '（月底，提前傳）' : '（週五放假，提前傳）';
+    return t.level === 'late' ? `<div>⚠ <b>${day}</b>該傳的還沒上傳：${what}</div>`
+      : `<div>${t.level === 'today' ? '📌 <b>今天要上傳 SG 庫存單</b>' : t.level === 'tomorrow' ? `📌 <b>明天 ${day}要上傳 SG 庫存單</b>` : `🗓 下次上傳 SG 庫存單：<b>${day}</b>`}${why}：${what}</div>`;
+  };
+  return `<div id="upCard" class="alert ${ts.some(t => t.level === 'late') ? 'a-bad' : ts[0].level === 'next' ? 'a-info' : 'a-warn'}">${ts.map(line).join('')}${always ? '' : '<button class="btn small" style="margin-top:8px" data-act="go" data-nav="1" data-v="month">去上傳</button>'}</div>`;
+}
 function monthResults(month){
   const md = monthDoc(month), pct = +((S.settings || DEFAULTS).invChangePct ?? 20);
   if(md && md.status === 'locked' && md.snapshot)
@@ -1368,7 +1434,7 @@ function monthResults(month){
   return [...monthVendors().map(v => {
     let table = null;
     if(v.inv.method === 'weekSku'){ if(S.sku[v.cid] === undefined) loadSku(v.cid); table = S.sku[v.cid] || null; }
-    const r = Inv.month(month, v.cid, v.inv, w, me, skip, table, pct, getTodayTW()), f0 = ((md && md.final) || {})[v.cid] || {}, adjusted = !!f0.adjusted && isNum(f0.value);
+    const r = Inv.month(month, v.cid, v.inv, w, me, skip, table, pct, getTodayTW(), offDays()), f0 = ((md && md.final) || {})[v.cid] || {}, adjusted = !!f0.adjusted && isNum(f0.value);
     return {...v, r, f: {value: adjusted ? +f0.value : r.value, adjusted, by: adjusted ? f0.adjustedByName || '' : '', note: f0.note || '', stale: adjusted && isNum(f0.suggestedAtSet) && +f0.suggestedAtSet !== r.value, sug: r.value}};
   }), ...projResults(md)];
 }
@@ -1425,9 +1491,9 @@ function vMonth(){
   const month = S.month, md = monthDoc(month), locked = !!(md && md.status === 'locked'), admin = S.me.admin, res = monthResults(month), st = S.settings || DEFAULTS;
   const fr = Inv.fridayOf(S.invDate), meM = Inv.meMonthOf(S.invDate);
   const upload = `<div class="card"><div class="title">上傳 SG 庫存單</div>
-    <div class="mute">每週五從 SG 匯出庫存單上傳（放假改其他天也可以）。庫存日期決定算在哪一週。</div>
+    <div class="mute">每週從 SG 匯出庫存單上傳一次，平常是週五，放假會提前。庫存日期決定算在哪一週。</div>
     <div class="row" style="margin-top:8px"><span>庫存日期</span><input id="invDate" type="date" value="${esc(S.invDate)}" style="padding:8px;border:1px solid var(--line);border-radius:10px;font-size:16px">
-      <span class="mute">→ 算在 <b style="color:var(--ink)">${Inv.md(Inv.addDays(fr, -4))}–${Inv.md(fr)} 那週</b>，算進 <b style="color:var(--ink)">${+fr.slice(5, 7)} 月</b></span></div>
+      <span class="mute">→ 算在 <b style="color:var(--ink)">${Inv.md(Inv.addDays(fr, -4))}–${Inv.md(fr)} 那週</b>，算進 <b style="color:var(--ink)">${+Inv.monthOf(fr).slice(5)} 月</b></span></div>
     <div id="invDateErr" style="color:var(--bad);font-size:13px"></div>
     ${(h => h.msg ? `<div style="color:var(${h.warn ? '--warn' : '--info'});font-size:13px">${h.warn ? '⚠ ' : ''}${esc(h.msg)}</div>` : '')(Inv.monthHint(S.invDate, month, S.invME))}
     <label style="display:block;margin:8px 0"><input type="checkbox" id="invME" ${S.invME ? 'checked' : ''}> 也當作 <b>${+meM.slice(5)} 月月底庫存</b><span class="mute">（月底庫存÷係數的廠商用）</span></label>
@@ -1446,7 +1512,7 @@ function vMonth(){
       const mon = Inv.addDays(wk.friday, -4), st2 = wk.off ? 'opacity:.45;text-decoration:line-through' : '';
       const st3 = st2 || (wk.future ? 'color:var(--mute)' : '');   // 還沒到的週：灰字，不是錯誤
       return `<tr style="${wk.missing ? 'background:var(--bad-bg)' : ''}">${admin ? `<td><input type="checkbox" data-skip="${wk.friday}" ${wk.off ? '' : 'checked'} ${canEdit ? '' : 'disabled'}></td>` : ''}
-        <td style="${st3}">${Inv.md(mon)}–${Inv.md(wk.friday)}</td><td class="n" style="${st3}">${wk.invDate ? Inv.md(wk.invDate) : wk.future ? '還沒到' : '—'}</td><td class="n" style="${st2}">${fmtN(wk.qty) || '—'}</td>
+        <td style="${st3}">${Inv.md(mon)}–${Inv.md(wk.friday)}</td><td class="n" style="${st3}">${wk.invDate ? Inv.md(wk.invDate) : wk.future ? (wk.due ? `${Inv.md(wk.due)}（${WD_TXT(wk.due)}）要上傳` : '還沒到') : '—'}</td><td class="n" style="${st2}">${fmtN(wk.qty) || '—'}</td>
         <td class="n" style="${st2}"><b>${fmtV(wk.value, inv.round)}</b></td></tr>`; }).join('')}
       <tr>${admin ? '<td></td>' : ''}<td colspan="3"><b>月平均</b>${(r.counted ?? r.used) === r.used ? `（${r.used} 週）` : `（目前 ${r.used}／${r.counted} 週）`}</td><td class="n"><b>${fmtV(r.value, 'd1')}</b></td></tr></table>`;
     const um = (r.weeks || []).filter(wk => !wk.off && wk.unmatched && wk.unmatched.length);
@@ -1476,8 +1542,8 @@ function vMonth(){
   return `<div class="card"><div class="row"><div class="grow"><div class="title">月結算</div><div class="mute">用庫存算單位的廠商（${esc(whName(S.wh))}）</div></div>
       <input id="mMonth" type="month" value="${esc(month)}" style="padding:8px;border:1px solid var(--line);border-radius:10px;font-size:16px">
       <span class="chip ${locked ? 'c-locked' : 'c-counting'}">${locked ? '已鎖定' : '未鎖定'}</span></div>
-      <div class="mute" style="margin-top:4px">算哪幾週：那週的週五落在這個月就算（${Inv.fridaysOf(month).map(Inv.md).join('、')}）。${admin && !locked ? '取消勾選就不算那週。' : ''}</div></div>`
-    + (S.invPreview ? vInvPreview() : upload)
+      <div class="mute" style="margin-top:4px">算哪幾週：一週算在天數比較多的那個月（${Inv.fridaysOf(month).map(f => `${Inv.md(Inv.addDays(f, -4))}–${Inv.md(f)}`).join('、')}）。${admin && !locked ? '取消勾選就不算那週。' : ''}</div></div>`
+    + uploadCard(true) + (S.invPreview ? vInvPreview() : upload)
     + (res.length ? res.map(vendorCard).join('') : `<div class="card mute">${admin ? '還沒有庫存計算的廠商。請到「設定」→ 廠商的「換算覆寫、工序對應」裡設定「庫存計算」。' : '還沒有庫存計算的廠商。'}</div>`)
     + projCard(res, locked, admin) + lockCard + fill;
 }
@@ -1684,8 +1750,8 @@ document.addEventListener('change', async e => {
     // 日期欄打字途中會依序出現 0002、0020、0202 年：不採用、不改回欄位值（不然打不完），只在下方顯示紅字
     if(el.id === 'invFile'){ S.invErr = ''; const e = $('#invErr'); if(e) e.textContent = ''; return; }   // 不重繪，不然剛選的檔案會被清掉
     if(el.id === 'invDate'){ const bad = Inv.validDate(el.value, getTodayTW()), box = $('#invDateErr'); if(box) box.textContent = bad; if(bad) return;
-      S.invDate = el.value; S.invME = Inv.autoME(el.value); if(S.invPreview) S.invPreview.date = el.value; render(); return; }
-    if(el.id === 'invME'){ S.invME = el.checked; render(); return; }
+      S.invDate = el.value; S.meTouched = false; syncME(); if(S.invPreview) S.invPreview.date = el.value; render(); return; }
+    if(el.id === 'invME'){ S.invME = el.checked; S.meTouched = true; render(); return; }
     if(el.dataset.map !== undefined){ S.invPreview.map[el.dataset.map] = el.value; render(); return; }
     if(el.dataset.skip !== undefined){ await mSkip(el.dataset.skip, !el.checked); return; }
     if(el.dataset.skufile !== undefined){ const f = el.files && el.files[0]; el.value = ''; if(f) await importSku(el.dataset.skufile, f); return; }
@@ -1710,7 +1776,7 @@ document.addEventListener('change', async e => {
 });
 async function saveSettingsForm(){
   const st = clone(S.settings || DEFAULTS), obj = {types: st.types, groups: st.groups, diffThreshold: st.diffThreshold, conflictMinutes: st.conflictMinutes, invChangePct: st.invChangePct ?? 20,
-    countWarnMax: st.countWarnMax ?? 50, countWarnTimes: st.countWarnTimes ?? 5, confirmWarnPct: st.confirmWarnPct ?? 50};
+    countWarnMax: st.countWarnMax ?? 50, countWarnTimes: st.countWarnTimes ?? 5, confirmWarnPct: st.confirmWarnPct ?? 50, offDays: st.offDays || ''};
   document.querySelectorAll('[data-set]').forEach(el => {
     const ks = el.dataset.set.split('.'); let o = obj; for(let i = 0; i < ks.length - 1; i++) o = o[ks[i]];
     const k = ks[ks.length - 1];
@@ -1755,8 +1821,8 @@ function subscribeCounts(){
   S.counts = null; S.viewId = null; S.fromHistory = false; S.macToastDone = false;
   S.unsub = api.watchCounts(S.wh, list => { S.counts = list; detectMac(); render(); }, e => toast('讀取盤點失敗：' + e.message, 6000));
   if(S.unsubInv) S.unsubInv(); if(S.unsubM) S.unsubM();
-  S.inv = null; S.monthly = null; S.invPreview = null;
-  S.unsubInv = api.watchInv(S.wh, list => { S.inv = list; render(); }, e => toast('讀取庫存單失敗：' + e.message, 6000));
+  S.inv = null; S.monthly = null; S.invPreview = null; S.meTouched = false;
+  S.unsubInv = api.watchInv(S.wh, list => { S.inv = list; syncME(); render(); }, e => toast('讀取庫存單失敗：' + e.message, 6000));
   S.unsubM = api.watchMonthly(S.wh, list => { S.monthly = list; render(); }, e => toast('讀取月結算失敗：' + e.message, 6000));
 }
 function fillWhSel(){
@@ -1778,7 +1844,7 @@ api.onAuth(async user => {
     }
     S.me = {email: p.email, name: p.name, admin: p.admin};
     // 月結算預設：10 號以前看上個月（通常正在結上個月），之後看這個月
-    const today = getTodayTW(); S.invDate = today; S.invME = Inv.autoME(today);
+    const today = getTodayTW(); S.invDate = today; S.invME = false;   // 庫存資料讀到後由 syncME 決定
     S.month = +today.slice(8, 10) <= 10 ? Inv.prevMonth(today.slice(0, 7)) : today.slice(0, 7);
     $('#btnOut').hidden = false; $('#btnOut').onclick = async () => { if(await confirmBox('要登出嗎？', '登出')) api.logout(); };
     [S.customers, S.warehouses] = await Promise.all([api.customers(), api.warehouses()]);
@@ -1788,7 +1854,7 @@ api.onAuth(async user => {
     if(qs.has('wh')){ qs.delete('wh'); history.replaceState(history.state, '', location.pathname + (qs.toString() ? '?' + qs : '')); }   // 拿掉，之後換倉重新整理才不會被拉回去
     S.wh = okWh(urlWh) ? urlWh : okWh(saved) ? saved : defaultWh();
     fillWhSel();
-    api.watchSettings(d => { S.settingsLoaded = true; S.settingsExists = !!d; S.settings = d ? {...clone(DEFAULTS), ...d} : clone(DEFAULTS); render(); }, e => toast('讀取設定失敗：' + e.message, 6000));
+    api.watchSettings(d => { S.settingsLoaded = true; S.settingsExists = !!d; S.settings = d ? {...clone(DEFAULTS), ...d} : clone(DEFAULTS); syncME(); render(); }, e => toast('讀取設定失敗：' + e.message, 6000));
     subscribeCounts();
   }catch(e){ console.error(e); showLogin('載入失敗：' + e.message); }
 });
